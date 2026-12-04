@@ -10,3 +10,7 @@
 /sdk/ @V3RON
 /tools/guards/ @V3RON
 /quarantine.json @V3RON
+/package.json @V3RON
+/bun.lock @V3RON
+/.agents/ @V3RON
+/tools/verify/test/guard-tests.test.ts @V3RON

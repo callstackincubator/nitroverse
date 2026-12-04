@@ -110,6 +110,20 @@ export function checkTestCaseCounts(entries: NameStatusEntry[], read: RevisionRe
   return findings
 }
 
+/**
+ * Labels that count for a `pull_request` event payload, `null` when the event is not a pull
+ * request. A `synchronize` event (new commits pushed) ignores all labels: an approval only counts
+ * when it was applied after the latest push, so the reviewer must re-apply the label.
+ */
+export function labelsFromEvent(payload: {
+  action?: string
+  pull_request?: { labels?: { name: string }[] }
+}): string[] | null {
+  if (!payload.pull_request) return null
+  if (payload.action === 'synchronize') return []
+  return (payload.pull_request.labels ?? []).map((label) => label.name)
+}
+
 export function checkProtectedFiles(
   entries: NameStatusEntry[],
   labels: string[],

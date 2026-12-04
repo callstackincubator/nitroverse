@@ -9,6 +9,7 @@ import {
   PROTECTED_PATTERNS,
   extractTimeouts,
   isTestFile,
+  labelsFromEvent,
   parseNameStatus,
   parseUnifiedDiff,
 } from '../src/test-integrity.ts'
@@ -271,6 +272,34 @@ describe('protected guard wiring', () => {
 
   test('ordinary workflows are not protected', () => {
     expect(PROTECTED_PATTERNS.some((p) => p.test('.github/workflows/ci.yml'))).toBe(false)
+  })
+})
+
+describe('labelsFromEvent', () => {
+  const labels = [{ name: 'test-integrity:approved' }, { name: 'bug' }]
+
+  test('reads labels on opened, labeled and reopened events', () => {
+    for (const action of ['opened', 'labeled', 'reopened', 'unlabeled']) {
+      expect(labelsFromEvent({ action, pull_request: { labels } })).toEqual([
+        'test-integrity:approved',
+        'bug',
+      ])
+    }
+  })
+
+  test('ignores labels after a push (synchronize) so the approval must be re-applied', () => {
+    expect(labelsFromEvent({ action: 'synchronize', pull_request: { labels } })).toEqual([])
+    const entries = parseNameStatus('M\tquarantine.json\n')
+    expect(
+      checkProtectedFiles(
+        entries,
+        labelsFromEvent({ action: 'synchronize', pull_request: { labels } })!,
+      ),
+    ).toHaveLength(1)
+  })
+
+  test('returns null for non pull request events', () => {
+    expect(labelsFromEvent({})).toBeNull()
   })
 })
 

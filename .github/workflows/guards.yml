@@ -3,9 +3,14 @@
 # Runners: Blacksmith only (blacksmith-2vcpu-ubuntu-2404); there is NO GitHub-hosted fallback.
 # Job names (guard/test-integrity, guard/generated-files) are meant to become required checks.
 #
-# guard/test-integrity runs the guard from the PR's BASE commit, so a PR cannot weaken the guard
-# it is judged by. Changes to quarantine.json or tools/guards/** need the `test-integrity:approved`
-# label, which only a CODEOWNER (@V3RON) should apply. The workflow re-runs when labels change.
+# Trust model: this workflow runs on the `pull_request` trigger, so the PR's own copy of this file
+# runs. The step below prefers the BASE commit's copy of tools/guards, but a PR that edits this
+# workflow can still change what runs. The backstops are (1) the protected-file rule, which
+# requires the `test-integrity:approved` label for changes to quarantine.json, tools/guards/**,
+# this workflow, .github/actions/**, .github/CODEOWNERS and .claude/**, and (2) CODEOWNERS review
+# of /.github/ by @V3RON. The label only counts when applied after the latest push: on
+# `synchronize` events labels are ignored, so the reviewer must re-apply it after each push.
+# The workflow re-runs when labels change.
 name: Guards
 
 on:

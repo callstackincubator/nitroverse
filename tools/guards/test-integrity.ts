@@ -13,7 +13,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { formatAnnotation } from './src/annotate.ts'
-import { analyze } from './src/test-integrity.ts'
+import { analyze, labelsFromEvent } from './src/test-integrity.ts'
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
@@ -31,9 +31,7 @@ function readLabels(): string[] | null {
   const path = process.env.GITHUB_EVENT_PATH
   if (!path) return process.env.GITHUB_EVENT_NAME ? null : []
   try {
-    const payload = JSON.parse(readFileSync(path, 'utf8'))
-    if (!payload.pull_request) return null
-    return (payload.pull_request.labels ?? []).map((label: { name: string }) => label.name)
+    return labelsFromEvent(JSON.parse(readFileSync(path, 'utf8')))
   } catch {
     return []
   }
