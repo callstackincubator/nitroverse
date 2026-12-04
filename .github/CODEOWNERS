@@ -1,0 +1,12 @@
+# Last matching pattern wins: general globs first, specific protections after.
+/packages/** @callstackincubator/nitroverse
+/apps/** @callstackincubator/nitroverse
+
+/.github/ @V3RON
+/.claude/ @V3RON
+/AGENTS.md @V3RON
+/CLAUDE.md @V3RON
+/packages/sdk/ @V3RON
+/sdk/ @V3RON
+/tools/guards/ @V3RON
+/quarantine.json @V3RON

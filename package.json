@@ -28,7 +28,7 @@
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "typecheck": "tsc -p tsconfig.json && bun run --filter '*' --if-present typecheck",
-    "verify": "bun run lint && bun run format:check && bun run typecheck"
+    "verify": "bun tools/verify/verify.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

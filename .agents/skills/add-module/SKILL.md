@@ -1,0 +1,18 @@
+---
+name: add-module
+description: Use when creating a new @nitroverse module (packages/<name>) or adding a feature to one. Covers scaffold, spec, codegen, native implementation, manifest, host wiring and verification.
+---
+
+# Add a module
+
+Precondition: you hold the claim for the issue (see AGENTS.md). Read the `nitro-ui-native-code` skill first for Nitro/NitroUI native patterns. NitroUI is not React Native.
+
+1. **Scaffold**: `bun nv create-module <name>` (kebab-case, becomes `@nitroverse/<name>`). Then `bun install` so the workspace links it.
+2. **Spec**: write the API in `packages/<name>/src/specs/*.nitro.ts` (Nitro `HybridObject` classes with `@iOS`/`@Android` annotations, `export * from '#nitro/<X>'` pattern). Keep the API small, async where it touches I/O, and close to the Expo equivalent unless there is a reason not to. Export from `src/index.ts`.
+3. **Codegen**: `bun nv codegen`. Commit `nitrogen/generated/` (never edit by hand). `bun nv codegen --check` must be clean.
+4. **Implement**: Swift in `ios/`, Kotlin in `android/src/main/java/com/margelo/nitro/<ns>/`. iOS minimum is 16; `Package.swift` has no `.macOS`. Adding SPM/Gradle/third-party dependencies, permissions or entitlements is a stop-and-ask item.
+5. **Manifest**: fill the `"nitroverse"` key in `package.json`: `status`, `kind` (`api` | `view`), `platforms`, `description`, `expoEquivalent` (e.g. `expo-clipboard`, or `null`), and `nativeConfig` if any permission/Info.plist/Manifest entry is needed (see `configure-native`). Then `bun nv check` and `bun nv catalog` (commit `apps/host/src/catalog.generated.ts`).
+6. **Host**: the host picks packages up via the `modules` glob; add a showcase screen in `apps/host/src` and apply required Info.plist / Android permissions manually (see `configure-native`).
+7. **Tests**: add in-app API tests (`*.harness.ts`) next to the module when the M2 harness exists; until then keep pure-TS unit tests with `bun test`. Never skip or delete tests.
+8. **Docs**: README per `write-module-docs`.
+9. **Verify**: `bun run verify`, then run on a simulator per `verify-on-device`. Open the PR with the template.
