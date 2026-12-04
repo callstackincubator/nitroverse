@@ -33,13 +33,14 @@ bun install                                   # install (runs nitro-ui prepare w
 bun run verify                                # ALL checks; writes .verify/report.json + summary.md
 bun run verify --only lint,format             # subset (--json prints the report)
 bun run lint | format | format:check | typecheck
-bun nv create-module <name>                   # scaffold packages/<name>
+bun nv create-module <name> [--kind view]     # scaffold packages/<name>, add it to apps/host dependencies, run bun install + codegen + catalog
+bun tools/nv/scripts/template-smoke.ts        # scaffold an api and a view module in a temp copy and run every check (also a verify step)
 bun nv check [--json]                         # manifest / structure rules
 bun nv codegen [--check]                      # run nitrogen for all modules / verify committed output is current
 bun nv catalog [--check]                      # regenerate apps/host/src/catalog.generated.ts from manifests
 bun nv affected [--base origin/main] [--json] # modules touched by a diff
-bun run --cwd apps/host ios [--device <udid>]
-bun run --cwd apps/host android [--device <serial>]
+bun run --cwd apps/host ios --device <udid>   # or --build-only (no device); --device or --build-only is required
+bun run --cwd apps/host android --device <serial>   # or --build-only; --device or --build-only is required
 ```
 
 `bun nv test|run|build|open|invoke|screenshot|logs|device` are stubs that exit 2 ("not implemented (M2)"). The M2 harness will add layers A (in-app API tests), B (host-bridge WebSocket), C (agent-device flows) and D (playground: `nv open/invoke/screenshot/logs` returning JSON). Exit codes: 0 pass, 1 fail, 2 usage, 3 infra, 4 native crash, 5 timeout.
@@ -99,4 +100,4 @@ Project skills live in `.agents/skills/` (symlinked at `.claude/skills/`). `CLAU
 
 ## Guardrails in this checkout
 
-`.claude/settings.json` denies force-push and publish commands and edits to workflows, generated code, `quarantine.json` and `tools/guards/**`. A PreToolUse hook (`.claude/hooks/guard-tests.ts`) blocks adding `.skip`/`.only`/`xit`/`fit`/`xdescribe` to test files, removing test cases, and deleting or moving test files. CI runs the same checks independently. If a guard blocks you, the answer is to fix the code, not to route around it.
+`.claude/settings.json` denies force-push (several spellings) and publish commands, and edits to `.claude/**`, `.github/**`, generated code, `quarantine.json` and `tools/guards/**`. A PreToolUse hook (`.claude/hooks/guard-tests.ts`) blocks adding `.skip`/`.only`/`.skipIf`/`xit`/`fit`/`xdescribe` to test files, removing test cases, and deleting, moving away or truncating test files via Bash (including `rm -r` of a directory holding tests, `find -delete` and redirects). These are best-effort local guards on agent tool calls: the hook parses shell commands heuristically and can be bypassed. The CI `guard/test-integrity` job is the independent backstop for the pull request diff: it flags deleted test files, test files with fewer cases than at the base, added skip/only markers and raised or new long timeouts, and requires the `test-integrity:approved` label (re-applied after each push) for changes to guard files. It does not see anything that never reaches the PR diff. If a guard blocks you, the answer is to fix the code, not to route around it.
