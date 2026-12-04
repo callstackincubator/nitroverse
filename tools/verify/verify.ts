@@ -36,7 +36,7 @@ export const STEPS: StepDef[] = [
   { name: 'lint', argv: ['bun', 'run', 'lint'] },
   { name: 'format', argv: ['bun', 'run', 'format:check'] },
   { name: 'typecheck', argv: ['bun', 'run', 'typecheck'] },
-  { name: 'unit-tests', argv: ['bun', 'test', 'tools'] },
+  { name: 'unit-tests', argv: ['bun', 'test', 'tools', 'packages'] },
   { name: 'nv-check', argv: ['bun', 'nv', 'check'] },
   { name: 'codegen', argv: ['bun', 'nv', 'codegen', '--check'] },
   { name: 'catalog', argv: ['bun', 'nv', 'catalog', '--check'] },

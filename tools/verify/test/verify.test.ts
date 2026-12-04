@@ -37,6 +37,14 @@ describe('verify helpers', () => {
     expect(result.exitCode).toBe(3)
     expect(result.outputTail.split('\n')).toEqual([`$ sh -c ${script}`, 'out1', 'err1', 'out2'])
   })
+  it('runs both tool tests and module unit tests', () => {
+    expect(STEPS.find((s) => s.name === 'unit-tests')?.argv).toEqual([
+      'bun',
+      'test',
+      'tools',
+      'packages',
+    ])
+  })
   it('marks nv-test as skipped for M2', () => {
     expect(STEPS.find((s) => s.name === 'nv-test')?.skip).toBe('M2')
   })
