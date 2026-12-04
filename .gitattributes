@@ -1,0 +1,3 @@
+* text=auto eol=lf
+bun.lock text
+**/nitrogen/generated/** linguist-generated=true

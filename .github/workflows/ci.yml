@@ -1,0 +1,214 @@
+# Nitroverse CI: build and static checks.
+#
+# Runners: every job runs on Blacksmith (https://www.blacksmith.sh). There is deliberately NO
+# GitHub-hosted fallback: the Blacksmith GitHub App must be installed on the repository, and the
+# iOS job needs the macOS runner with Xcode 27. If Blacksmith is unavailable, jobs stay queued.
+#   check    blacksmith-2vcpu-ubuntu-2404   static checks and tool tests
+#   ios      blacksmith-12vcpu-macos-27     xcodebuild of apps/host (Xcode 27)
+#   android  blacksmith-8vcpu-ubuntu-2404   gradle + CMake build of apps/host
+# Job names (check / ios / android) are meant to become required status checks; keep them stable.
+# The test-integrity guard lives in guards.yml, the generated-files guard in guard-generated-files.yml.
+#
+# Native caches are keyed by tools/guards/native-fingerprint.ts (hash of lockfile, host and module
+# native sources). Restore keys fall back to the newest cache of the same platform, so builds stay
+# incremental, but any native input change produces a new exact key.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Format
+        run: bun run format:check
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      # Tool tests (tools/*/test) and module unit tests (packages/<name>/test/*.test.ts).
+      - name: Tool and module tests
+        run: bun test tools packages
+
+      - name: Repo invariants
+        run: bun nv check
+
+      - name: Nitrogen output is up to date
+        run: bun nv codegen --check
+
+      - name: Host catalog is up to date
+        run: bun nv catalog --check
+
+      # Scaffolds an api and a view module in a temp copy of the repo and runs every check over it,
+      # so the module template stays healthy even while packages/ is empty.
+      - name: Module template smoke test
+        run: bun tools/nv/scripts/template-smoke.ts
+
+  ios:
+    name: ios
+    runs-on: blacksmith-12vcpu-macos-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          xcode-select -p
+          swift --version
+
+      # The simulator runtime is a separate download on a fresh Xcode.
+      - name: Ensure the iOS simulator platform
+        run: xcodebuild -showsdks | grep -q iphonesimulator || xcodebuild -downloadPlatform iOS
+
+      # The cache key includes the exact Xcode build so a toolchain update never reuses stale output.
+      - id: xcode
+        run: echo "hash=$(xcodebuild -version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - id: fingerprint
+        run: echo "hash=$(bun tools/guards/native-fingerprint.ts --platform ios)" >> "$GITHUB_OUTPUT"
+
+      # The root install runs apps/host's postinstall (`nitro-ui prepare`).
+      - run: bun install --frozen-lockfile
+
+      # Restored after install so `nitro-ui prepare` cannot clobber the restored build output.
+      - name: Cache DerivedData and SwiftPM
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/host/.nitro/build
+            ~/Library/Caches/org.swift.swiftpm
+          key: ios-${{ runner.os }}-xcode-${{ steps.xcode.outputs.hash }}-${{ steps.fingerprint.outputs.hash }}
+          restore-keys: |
+            ios-${{ runner.os }}-xcode-${{ steps.xcode.outputs.hash }}-
+
+      - name: Build Debug simulator app
+        run: bun run --cwd apps/host ios --build-only
+
+  android:
+    name: android
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    env:
+      CC: clang
+      CXX: clang++
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Blacksmith images normally ship the Android SDK with ANDROID_HOME set. Install it only if not.
+      - id: sdk
+        name: Detect Android SDK
+        run: |
+          if command -v sdkmanager > /dev/null || compgen -G "${ANDROID_HOME:-/nonexistent}/cmdline-tools/*/bin/sdkmanager" > /dev/null; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Android SDK
+        if: steps.sdk.outputs.present != 'true'
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
+
+      # Locate sdkmanager: on PATH, cmdline-tools/latest, or the newest cmdline-tools/<version>.
+      - name: Install Android build tools
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ] && [ -n "$sdk_root" ]; then
+            candidates="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            while IFS= read -r candidate; do
+              candidates="$candidates"$'\n'"$candidate"
+            done < <(find "$sdk_root/cmdline-tools" -path '*/bin/sdkmanager' 2> /dev/null | sort -V -r)
+            while IFS= read -r candidate; do
+              if [ -x "$candidate" ]; then
+                sdkmanager="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+          fi
+          if [ -z "$sdkmanager" ]; then
+            echo "::error::sdkmanager not found (ANDROID_HOME=${ANDROID_HOME:-unset})"
+            exit 1
+          fi
+          echo "Using $sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" 'platforms;android-36' 'ndk;29.0.14206865' 'cmake;3.22.1'
+
+      # Lets a future emulator test step use hardware acceleration. No emulator runs yet.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - id: fingerprint
+        run: echo "hash=$(bun tools/guards/native-fingerprint.ts --platform android)" >> "$GITHUB_OUTPUT"
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache Gradle, native runtime build and compiler cache (not the prepare outputs)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            apps/host/.nitro/android/runtime-build
+            apps/host/.nitro/android/cxx
+            .sccache
+          key: android-${{ runner.os }}-${{ steps.fingerprint.outputs.hash }}
+          restore-keys: |
+            android-${{ runner.os }}-
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
+
+      # sccache is only on PATH after the setup step above, so the launchers are set here.
+      - name: Build Debug APK
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+        run: bun run --cwd apps/host android --build-only

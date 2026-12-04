@@ -1,0 +1,4 @@
+{
+  "name": "NitroverseHost",
+  "modules": ["../../packages/*"]
+}
