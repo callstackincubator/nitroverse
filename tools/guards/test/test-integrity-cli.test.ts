@@ -58,9 +58,12 @@ test('end to end: protected files pass only on the labeled event of the approval
   const approved = {
     action: 'labeled',
     label: { name: 'test-integrity:approved' },
+    sender: { login: 'V3RON' },
     pull_request: { labels },
   }
   expect(runWithEvent(base, approved).exitCode).toBe(0)
+  const stranger = { ...approved, sender: { login: 'mallory' } }
+  expect(runWithEvent(base, stranger).exitCode).toBe(1)
   const synchronize = { ...approved, action: 'synchronize' }
   const denied = runWithEvent(base, synchronize)
   expect(denied.exitCode).toBe(1)

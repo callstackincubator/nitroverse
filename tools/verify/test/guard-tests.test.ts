@@ -385,11 +385,10 @@ describe('Bash (overwrite, in-place edit, stash, git -C push)', () => {
     allowedAll(['git -C /repo push origin main', 'git -C /repo push -u origin feat/x'])
   })
   it('resolves relative paths against the cwd from the hook input', () => {
-    const verdict = evaluate({
-      cwd: join(root, 'pkg'),
-      tool_name: 'Bash',
-      tool_input: { command: 'cp new.ts a.test.ts' },
-    })
+    const verdict = evaluate(
+      { cwd: join(root, 'pkg'), tool_name: 'Bash', tool_input: { command: 'cp new.ts a.test.ts' } },
+      root,
+    )
     expect(verdict.block).toBe(true)
     const write = evaluate({
       cwd: join(root, 'pkg'),
@@ -398,9 +397,37 @@ describe('Bash (overwrite, in-place edit, stash, git -C push)', () => {
     })
     expect(write.block).toBe(true)
     expect(
-      evaluate({ cwd: root, tool_name: 'Bash', tool_input: { command: 'cp new.ts a.test.ts' } })
-        .block,
+      evaluate(
+        { cwd: root, tool_name: 'Bash', tool_input: { command: 'cp new.ts a.test.ts' } },
+        root,
+      ).block,
     ).toBe(false)
+  })
+})
+
+describe('paths outside the repository', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'guard-repo-'))
+  const outside = mkdtempSync(join(tmpdir(), 'guard-outside-'))
+  writeFileSync(join(repo, 'a.test.ts'), "it('a', f)\n")
+  writeFileSync(join(outside, 'b.test.ts'), "it('b', f)\n")
+  const run = (command: string, cwd = repo) =>
+    evaluate({ cwd, tool_name: 'Bash', tool_input: { command } }, repo).block
+
+  it('still blocks sed -i, redirects, tee and cp onto tests inside the repo', () => {
+    expect(run("sed -i 's/a/b/' a.test.ts")).toBe(true)
+    expect(run('echo > a.test.ts')).toBe(true)
+    expect(run('echo x | tee a.test.ts')).toBe(true)
+    expect(run(`cp ${join(outside, 'b.test.ts')} a.test.ts`)).toBe(true)
+    expect(run("sed -i 's/a/b/' b.test.ts", outside)).toBe(false)
+  })
+
+  it('allows the same operations on tests outside the repo', () => {
+    const target = join(outside, 'b.test.ts')
+    expect(run(`sed -i 's/a/b/' ${target}`)).toBe(false)
+    expect(run(`echo > ${target}`)).toBe(false)
+    expect(run(`echo x | tee ${target}`)).toBe(false)
+    expect(run(`cp a.test.ts ${target}`)).toBe(false)
+    expect(run('truncate -s 0 b.test.ts', outside)).toBe(false)
   })
 })
 
@@ -432,6 +459,10 @@ describe('.claude/settings.json', () => {
       'Bash(git push --force-with-lease*)',
       'Bash(git push * +*)',
       'Bash(npm publish *)',
+      'Bash(gh pr edit *--add-label*)',
+      'Bash(gh issue edit *--add-label*)',
+      'Bash(gh label *)',
+      'Bash(gh api *labels*)',
     ]) {
       expect(deny).toContain(rule)
     }

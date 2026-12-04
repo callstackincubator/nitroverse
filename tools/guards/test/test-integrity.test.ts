@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   analyze,
+  APPROVERS,
   checkCommentedTests,
   checkProtectedFiles,
   checkRaisedTimeouts,
@@ -332,6 +333,7 @@ describe('labelsFromEvent', () => {
     const payload = {
       action: 'labeled',
       label: { name: 'test-integrity:approved' },
+      sender: { login: 'V3RON' },
       pull_request: { labels },
     }
     expect(labelsFromEvent(payload)).toEqual(['test-integrity:approved'])
@@ -344,6 +346,7 @@ describe('labelsFromEvent', () => {
       const payload = {
         action,
         label: { name: 'test-integrity:approved' },
+        sender: { login: 'V3RON' },
         pull_request: { labels },
       }
       expect(labelsFromEvent(payload)).toEqual([])
@@ -355,6 +358,31 @@ describe('labelsFromEvent', () => {
     const payload = { action: 'labeled', label: { name: 'bug' }, pull_request: { labels } }
     expect(labelsFromEvent(payload)).toEqual([])
     expect(labelsFromEvent({ action: 'labeled', pull_request: { labels } })).toEqual([])
+  })
+
+  test.each([undefined, 'someone-else', 'v3ron-fan'])(
+    'the approval label applied by %p does not approve',
+    (login) => {
+      const payload = {
+        action: 'labeled',
+        label: { name: 'test-integrity:approved' },
+        sender: login === undefined ? undefined : { login },
+        pull_request: { labels },
+      }
+      expect(labelsFromEvent(payload)).toEqual([])
+      expect(checkProtectedFiles(entries, labelsFromEvent(payload)!)).toHaveLength(1)
+    },
+  )
+
+  test('APPROVERS lists the CODEOWNER and matches case-insensitively', () => {
+    expect(APPROVERS).toEqual(['V3RON'])
+    const payload = {
+      action: 'labeled',
+      label: { name: 'test-integrity:approved' },
+      sender: { login: 'v3ron' },
+      pull_request: { labels },
+    }
+    expect(labelsFromEvent(payload)).toEqual(['test-integrity:approved'])
   })
 
   test('returns null for non pull request events', () => {

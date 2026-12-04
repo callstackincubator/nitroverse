@@ -4,6 +4,9 @@ import { countTestCases, hasSkipMarker, isTestFile as isCodeTestFile } from './t
 /** Label a CODEOWNER (@V3RON) applies to approve edits to protected guard files. */
 export const APPROVAL_LABEL = 'test-integrity:approved'
 
+/** GitHub logins whose `labeled` event counts as approval; a label applied by anyone else does not. */
+export const APPROVERS = ['V3RON']
+
 /** Files whose modification needs the approval label. */
 export const PROTECTED_PATTERNS: RegExp[] = [
   /^quarantine\.json$/,
@@ -113,17 +116,21 @@ export function checkTestCaseCounts(entries: NameStatusEntry[], read: RevisionRe
 /**
  * Labels that count for a `pull_request` event payload, `null` when the event is not a pull
  * request. The approval only counts on the `labeled` event that applied the approval label
- * itself: every other action (opened, reopened, synchronize, unlabeled, edited, or labeling with
+ * itself, and only when the sender (who applied it) is one of {@link APPROVERS}: every other action (opened, reopened, synchronize, unlabeled, edited, or labeling with
  * some other label) yields no approval, so a reviewer must (re-)apply the label after the
  * latest push for the check to pass.
  */
 export function labelsFromEvent(payload: {
   action?: string
   label?: { name?: string }
+  sender?: { login?: string }
   pull_request?: { labels?: { name: string }[] }
 }): string[] | null {
   if (!payload.pull_request) return null
-  if (payload.action === 'labeled' && payload.label?.name === APPROVAL_LABEL) {
+  const approver = APPROVERS.some(
+    (login) => login.toLowerCase() === payload.sender?.login?.toLowerCase(),
+  )
+  if (payload.action === 'labeled' && payload.label?.name === APPROVAL_LABEL && approver) {
     return [APPROVAL_LABEL]
   }
   return []

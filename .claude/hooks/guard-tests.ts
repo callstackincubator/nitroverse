@@ -184,6 +184,11 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** Whether `path` (resolved) is inside the repository; files elsewhere (scratch dirs) hold nobody's tests. */
+function insideRepo(ctx: Required<BashContext>, path: string): boolean {
+  return (path + '/').startsWith(ctx.root + '/')
+}
+
 const isFlag = (t: Token) => !t.quoted && t.text.startsWith('-') && t.text.length > 1
 const TESTISH = /test|spec|harness/i
 
@@ -202,7 +207,7 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
     const m = /^(?:1|&)?>(?!>)\|?(.*)$/.exec(t.text)
     if (!m || /^\d+>/.test(t.text.replace(/^1/, ''))) continue
     const target = m[1] || tokens[k + 1]?.text
-    if (target && isTestFile(target) && existsSync(abs(target))) {
+    if (target && isTestFile(target) && insideRepo(ctx, abs(target)) && existsSync(abs(target))) {
       return block(
         `redirecting output into existing test file ${target} overwrites it. Use the Edit tool so the change can be checked. ${MSG_ASK}`,
       )
@@ -219,7 +224,7 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
   if (cmd === 'tee' || cmd === 'truncate') {
     for (const t of tokens.slice(i + 1)) {
       if (isFlag(t) || t.text === '0') continue
-      if (isTestFile(t.text) && existsSync(abs(t.text))) {
+      if (isTestFile(t.text) && insideRepo(ctx, abs(t.text)) && existsSync(abs(t.text))) {
         return block(`\`${cmd}\` would overwrite existing test file ${t.text}. ${MSG_ASK}`)
       }
     }
@@ -275,7 +280,7 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
           (!t.text.startsWith('--') && /^-[a-zA-Z]*i/.test(t.text))),
     )
     if (inPlace) {
-      const hit = args.find((t) => !isFlag(t) && isTestFile(t.text))
+      const hit = args.find((t) => !isFlag(t) && isTestFile(t.text) && insideRepo(ctx, abs(t.text)))
       if (hit) {
         return block(
           `\`${cmd} -i\` edits test file ${hit.text} in place without a check. Use the Edit tool so the change can be checked. ${MSG_ASK}`,
@@ -296,7 +301,9 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
       const targets = intoDir
         ? paths.slice(0, -1).map((src) => join(dest, src.split('/').pop() ?? src))
         : [dest]
-      const hit = targets.find((t) => isTestFile(t) && existsSync(abs(t)))
+      const hit = targets.find(
+        (t) => isTestFile(t) && insideRepo(ctx, abs(t)) && existsSync(abs(t)),
+      )
       if (hit) {
         return block(`\`cp\` would overwrite existing test file ${hit}. ${MSG_ASK}`)
       }
@@ -415,12 +422,13 @@ export function checkBash(command: string, context: BashContext = {}): Verdict {
   return ALLOW
 }
 
-export function evaluate(input: HookInput): Verdict {
+/** `root` defaults to $CLAUDE_PROJECT_DIR (or the repository containing this hook). */
+export function evaluate(input: HookInput, root?: string): Verdict {
   const tool = input.tool_name ?? ''
   const ti = input.tool_input ?? {}
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
   if (tool === 'Bash') {
-    return typeof ti.command === 'string' ? checkBash(ti.command, { cwd }) : ALLOW
+    return typeof ti.command === 'string' ? checkBash(ti.command, { cwd, root }) : ALLOW
   }
   const given = typeof ti.file_path === 'string' ? ti.file_path : ''
   const path = given ? resolve(cwd, given) : ''
