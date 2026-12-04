@@ -61,6 +61,11 @@ jobs:
       - name: Host catalog is up to date
         run: bun nv catalog --check
 
+      # Scaffolds an api and a view module in a temp copy of the repo and runs every check over it,
+      # so the module template stays healthy even while packages/ is empty.
+      - name: Module template smoke test
+        run: bun tools/nv/scripts/template-smoke.ts
+
   ios:
     name: ios
     runs-on: blacksmith-12vcpu-macos-27
@@ -129,7 +134,7 @@ jobs:
       - id: sdk
         name: Detect Android SDK
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+          if command -v sdkmanager > /dev/null || compgen -G "${ANDROID_HOME:-/nonexistent}/cmdline-tools/*/bin/sdkmanager" > /dev/null; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
@@ -139,10 +144,30 @@ jobs:
         if: steps.sdk.outputs.present != 'true'
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
 
+      # Locate sdkmanager: on PATH, cmdline-tools/latest, or the newest cmdline-tools/<version>.
       - name: Install Android build tools
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'ndk;29.0.14206865' 'cmake;3.22.1'
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ] && [ -n "$sdk_root" ]; then
+            candidates="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            while IFS= read -r candidate; do
+              candidates="$candidates"$'\n'"$candidate"
+            done < <(find "$sdk_root/cmdline-tools" -path '*/bin/sdkmanager' 2> /dev/null | sort -V -r)
+            while IFS= read -r candidate; do
+              if [ -x "$candidate" ]; then
+                sdkmanager="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+          fi
+          if [ -z "$sdkmanager" ]; then
+            echo "::error::sdkmanager not found (ANDROID_HOME=${ANDROID_HOME:-unset})"
+            exit 1
+          fi
+          echo "Using $sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" 'platforms;android-36' 'ndk;29.0.14206865' 'cmake;3.22.1'
 
       # Lets a future emulator test step use hardware acceleration. No emulator runs yet.
       - name: Enable KVM
@@ -156,13 +181,14 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Cache Gradle, native runtime build and compiler cache
+      - name: Cache Gradle, native runtime build and compiler cache (not the prepare outputs)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-            apps/host/.nitro/android
+            apps/host/.nitro/android/runtime-build
+            apps/host/.nitro/android/cxx
             .sccache
           key: android-${{ runner.os }}-${{ steps.fingerprint.outputs.hash }}
           restore-keys: |
