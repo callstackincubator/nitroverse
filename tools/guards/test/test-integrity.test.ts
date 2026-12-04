@@ -161,6 +161,52 @@ describe('timeouts', () => {
     ).toEqual([])
   })
 
+  test('matches quoted JSON keys', () => {
+    expect(extractTimeouts(ms('  "testTimeout": ', 60000) + ',')).toEqual([
+      { key: 'testtimeout', ms: 60000 },
+    ])
+    expect(extractTimeouts(ms('{ "timeout": ', 60000) + ' }')).toEqual([
+      { key: 'timeout', ms: 60000 },
+    ])
+    const diff = diffFor(
+      'package.json',
+      ['  "testTimeout": 5000,'],
+      [ms('  "testTimeout": ', 60000) + ','],
+    )
+    expect(checkRaisedTimeouts(parseUnifiedDiff(diff))).toHaveLength(1)
+  })
+
+  test('only known runner keys count', () => {
+    for (const line of [
+      ms('connectTimeout: ', 10000),
+      ms('const requestTimeout = ', 30000),
+      ms('  "idleTimeout": ', 30000),
+      ms('client.timeoutMs = ', 30000),
+      ms('await sleep(', 30000) + ')',
+    ]) {
+      expect(extractTimeouts(line)).toEqual([])
+    }
+    expect(
+      checkRaisedTimeouts(
+        parseUnifiedDiff(diffFor('a.test.ts', [], [ms('connectTimeout: ', 10000)])),
+      ),
+    ).toEqual([])
+  })
+
+  test('does not flag a bare multi-line closing }, N)', () => {
+    expect(extractTimeouts(ms('  }, ', 60000) + ')')).toEqual([])
+    expect(extractTimeouts(ms('  }, ', 6000) + ');')).toEqual([])
+  })
+
+  test('still flags a same-line positional timeout and setters', () => {
+    expect(extractTimeouts(ms("test('a', async () => {}, ", 60000) + ')')).toEqual([
+      { key: 'timeout-arg', ms: 60000 },
+    ])
+    expect(extractTimeouts(ms('setDefaultTimeout(', 60000) + ')')).toEqual([
+      { key: 'setdefaulttimeout', ms: 60000 },
+    ])
+  })
+
   test('ignores files that are not tests or test config', () => {
     const diff = diffFor('src/util.ts', ['timeout: 1'], [ms('timeout: ', 99999)])
     expect(checkRaisedTimeouts(parseUnifiedDiff(diff))).toEqual([])
@@ -238,7 +284,7 @@ describe('new long timeouts', () => {
 
   test('flags a new positional timeout above the default', () => {
     expect(flagged('a.test.ts', ms("test('a', fn, ", 600000) + ')')).toHaveLength(1)
-    expect(flagged('a.test.ts', ms('  }, ', 600000) + ')')).toHaveLength(1)
+    expect(flagged('a.test.ts', ms("  it('a', async () => {}, ", 600000) + ')')).toHaveLength(1)
   })
 
   test('flags a new bunfig or config timeout above the default', () => {
@@ -253,7 +299,9 @@ describe('new long timeouts', () => {
   })
 
   test('flags a raised positional timeout', () => {
-    expect(flagged('a.test.ts', ms('  }, ', 20000) + ')', ['  }, 10000)'])).toHaveLength(1)
+    expect(
+      flagged('a.test.ts', ms("it('a', fn, ", 20000) + ')', ["it('a', fn, 10000)"]),
+    ).toHaveLength(1)
   })
 })
 
@@ -277,25 +325,35 @@ describe('protected guard wiring', () => {
 
 describe('labelsFromEvent', () => {
   const labels = [{ name: 'test-integrity:approved' }, { name: 'bug' }]
+  const entries = parseNameStatus('M\tquarantine.json\n')
 
-  test('reads labels on opened, labeled and reopened events', () => {
-    for (const action of ['opened', 'labeled', 'reopened', 'unlabeled']) {
-      expect(labelsFromEvent({ action, pull_request: { labels } })).toEqual([
-        'test-integrity:approved',
-        'bug',
-      ])
+  test('approves only on the labeled event for the approval label', () => {
+    const payload = {
+      action: 'labeled',
+      label: { name: 'test-integrity:approved' },
+      pull_request: { labels },
     }
+    expect(labelsFromEvent(payload)).toEqual(['test-integrity:approved'])
+    expect(checkProtectedFiles(entries, labelsFromEvent(payload)!)).toEqual([])
   })
 
-  test('ignores labels after a push (synchronize) so the approval must be re-applied', () => {
-    expect(labelsFromEvent({ action: 'synchronize', pull_request: { labels } })).toEqual([])
-    const entries = parseNameStatus('M\tquarantine.json\n')
-    expect(
-      checkProtectedFiles(
-        entries,
-        labelsFromEvent({ action: 'synchronize', pull_request: { labels } })!,
-      ),
-    ).toHaveLength(1)
+  test.each(['opened', 'reopened', 'synchronize', 'unlabeled', 'edited'])(
+    'the %s action never approves, even with the label present',
+    (action) => {
+      const payload = {
+        action,
+        label: { name: 'test-integrity:approved' },
+        pull_request: { labels },
+      }
+      expect(labelsFromEvent(payload)).toEqual([])
+      expect(checkProtectedFiles(entries, labelsFromEvent(payload)!)).toHaveLength(1)
+    },
+  )
+
+  test('labeling with another label does not approve', () => {
+    const payload = { action: 'labeled', label: { name: 'bug' }, pull_request: { labels } }
+    expect(labelsFromEvent(payload)).toEqual([])
+    expect(labelsFromEvent({ action: 'labeled', pull_request: { labels } })).toEqual([])
   })
 
   test('returns null for non pull request events', () => {

@@ -112,16 +112,21 @@ export function checkTestCaseCounts(entries: NameStatusEntry[], read: RevisionRe
 
 /**
  * Labels that count for a `pull_request` event payload, `null` when the event is not a pull
- * request. A `synchronize` event (new commits pushed) ignores all labels: an approval only counts
- * when it was applied after the latest push, so the reviewer must re-apply the label.
+ * request. The approval only counts on the `labeled` event that applied the approval label
+ * itself: every other action (opened, reopened, synchronize, unlabeled, edited, or labeling with
+ * some other label) yields no approval, so a reviewer must (re-)apply the label after the
+ * latest push for the check to pass.
  */
 export function labelsFromEvent(payload: {
   action?: string
+  label?: { name?: string }
   pull_request?: { labels?: { name: string }[] }
 }): string[] | null {
   if (!payload.pull_request) return null
-  if (payload.action === 'synchronize') return []
-  return (payload.pull_request.labels ?? []).map((label) => label.name)
+  if (payload.action === 'labeled' && payload.label?.name === APPROVAL_LABEL) {
+    return [APPROVAL_LABEL]
+  }
+  return []
 }
 
 export function checkProtectedFiles(
@@ -231,21 +236,32 @@ const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_00
 
 type TimeoutValue = { key: string; ms: number }
 
-/** Extracts `key -> value` timeout settings from a single source line. */
+/** Timeout settings of the test runners: config keys (also quoted in JSON), setters and CLI flags. */
+const KEYED_TIMEOUT =
+  /(?<![\w$.-])(?:jest\.)?(timeout|testTimeout|hookTimeout|setTimeout|setDefaultTimeout)["']?\s*[:=(]\s*['"]?(\d[\d_]*(?:\.\d+)?)\s*(ms|s|m|h)?\b/g
+const FLAG_TIMEOUT =
+  /(?<![\w$-])--(timeout|test-timeout)(?:\s*=\s*|\s+)['"]?(\d[\d_]*(?:\.\d+)?)\s*(ms|s|m|h)?\b/g
+
+/**
+ * Extracts `key -> value` timeout settings from a single source line. Only known runner keys
+ * count (`connectTimeout: 10000` in test code is not a test timeout), plus the positional
+ * `test('a', fn, 60000)` form when the call sits on one line.
+ */
 export function extractTimeouts(line: string): TimeoutValue[] {
   const results: TimeoutValue[] = []
-  // key containing "timeout", followed by `:`/`=`/whitespace/`(`, then a number with optional unit.
-  const re = /([\w.-]*timeout[\w-]*)\s*(?:[:=(]|\s)\s*['"]?(\d[\d_]*(?:\.\d+)?)\s*(ms|s|m|h)?\b/gi
-  for (const match of line.matchAll(re)) {
-    const rawKey = match[1] ?? ''
-    const key = (rawKey.split('.').pop() ?? rawKey).replace(/^-+/, '').toLowerCase()
-    const value = Number((match[2] ?? '').replace(/_/g, ''))
-    if (Number.isNaN(value)) continue
-    results.push({ key, ms: value * (UNIT_MS[(match[3] ?? 'ms').toLowerCase()] ?? 1) })
+  const push = (key: string, rawValue: string | undefined, unit: string | undefined) => {
+    const value = Number((rawValue ?? '').replace(/_/g, ''))
+    if (Number.isNaN(value)) return
+    results.push({
+      key: key.toLowerCase(),
+      ms: value * (UNIT_MS[(unit ?? 'ms').toLowerCase()] ?? 1),
+    })
   }
-  // Positional timeout: `test('a', fn, 60000)` or the closing `}, 60000)` of a multi-line case.
+  for (const m of line.matchAll(KEYED_TIMEOUT)) push(m[1] ?? '', m[2], m[3])
+  for (const m of line.matchAll(FLAG_TIMEOUT)) push(m[1] ?? '', m[2], m[3])
+  // Positional timeout as the last argument of a test/hook call on a single line. A bare
+  // multi-line `}, 60000)` cannot be attributed to a test call from a -U0 diff and is not flagged.
   const positional =
-    /^\s*[})\]]\s*,\s*(\d[\d_]*)\s*\)\s*;?\s*$/.exec(line) ??
     /\b(?:it|test|describe|before(?:All|Each)|after(?:All|Each))(?:\.\w+(?:\([^)]*\))?)*\s*\(.*,\s*(\d[\d_]*)\s*\)\s*;?\s*$/.exec(
       line,
     )

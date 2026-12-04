@@ -37,3 +37,32 @@ test('end to end: a deleted test case in a modified file fails the guard', () =>
   expect(run.exitCode).toBe(1)
   expect(run.stdout.toString()).toContain('test-integrity/removed-test-cases')
 })
+
+function runWithEvent(base: string, event: object) {
+  const eventPath = join(repo, '.event.json')
+  writeFileSync(eventPath, JSON.stringify(event))
+  return Bun.spawnSync(['bun', CLI, '--base', base, '--head', 'HEAD'], {
+    cwd: repo,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: { ...process.env, GITHUB_EVENT_PATH: eventPath, GITHUB_EVENT_NAME: 'pull_request' },
+  })
+}
+
+test('end to end: protected files pass only on the labeled event of the approval label', () => {
+  const base = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'quarantine.json'), '{}\n')
+  git('add', 'quarantine.json')
+  git('commit', '-qm', 'touch quarantine')
+  const labels = [{ name: 'test-integrity:approved' }]
+  const approved = {
+    action: 'labeled',
+    label: { name: 'test-integrity:approved' },
+    pull_request: { labels },
+  }
+  expect(runWithEvent(base, approved).exitCode).toBe(0)
+  const synchronize = { ...approved, action: 'synchronize' }
+  const denied = runWithEvent(base, synchronize)
+  expect(denied.exitCode).toBe(1)
+  expect(denied.stdout.toString()).toContain('test-integrity/protected-file')
+})
