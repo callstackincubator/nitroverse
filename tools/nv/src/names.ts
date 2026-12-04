@@ -10,7 +10,9 @@ const RESERVED = new Set(
     'noexcept not null nullptr object operator or package precedencegroup private protected protocol public ' +
     'register repeat requires rethrows return self short signed sizeof static struct subscript super switch ' +
     'template this throw throws true try typealias typedef typeid typename typeof union unix unsigned using ' +
-    'val var virtual void volatile when where while xor'
+    'val var virtual void volatile when where while xor ' +
+    // Identifiers that collide with C++ namespaces, the Nitro / NitroUI stack or platform frameworks.
+    'std margelo nitro nitroverse facebook jni swift react hermes android ios objc foundation kotlin java'
   ).split(' '),
 )
 

@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
-export type Problem = { code: string; message: string; file: string }
+export type Problem = {
+  code: string
+  message: string
+  file: string
+  /** Warnings are printed but do not fail `nv check`. Defaults to `error`. */
+  severity?: 'error' | 'warning'
+}
 
 /** Thrown for usage errors; the CLI exits with code 2. */
 export class UsageError extends Error {}

@@ -1,7 +1,7 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { manifestSchema, type Manifest } from './manifest'
-import { readJson } from './util'
+import { format, readJson } from './util'
 
 /** Directories below packages/ that contain a nitro.json (non-module packages are skipped). */
 export function listModuleNames(root: string): string[] {
@@ -56,4 +56,49 @@ export function catalogEntries(root: string): CatalogEntry[] {
       expoEquivalent: manifest.expoEquivalent,
     }
   })
+}
+
+/** Packages under packages/ that are intentionally not native modules (no nitro.json). */
+export const NON_MODULE_PACKAGES = ['sdk', 'cli']
+
+/** Directories below packages/ without a nitro.json that are not known non-module packages. */
+export function listStrayPackageDirs(root: string): string[] {
+  const dir = join(root, 'packages')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(
+      (e) =>
+        e.isDirectory() &&
+        !e.name.startsWith('.') &&
+        e.name !== 'node_modules' &&
+        !NON_MODULE_PACKAGES.includes(e.name) &&
+        !existsSync(join(dir, e.name, 'nitro.json')),
+    )
+    .map((e) => e.name)
+    .sort()
+}
+
+export const HOST_PACKAGE_JSON = 'apps/host/package.json'
+
+export type HostPackageJson = Record<string, unknown> & { dependencies?: Record<string, string> }
+
+export function readHostPackageJson(root: string): HostPackageJson | null {
+  const path = join(root, HOST_PACKAGE_JSON)
+  return existsSync(path) ? (readJson(path) as HostPackageJson) : null
+}
+
+/** Adds `@nitroverse/<name>: workspace:*` to the host's dependencies (sorted); returns whether it changed. */
+export async function addHostDependency(root: string, name: string): Promise<boolean> {
+  const host = readHostPackageJson(root)
+  if (!host) return false
+  const dependencies = { ...host.dependencies }
+  const key = `@nitroverse/${name}`
+  if (dependencies[key] === 'workspace:*') return false
+  dependencies[key] = 'workspace:*'
+  host.dependencies = Object.fromEntries(
+    Object.entries(dependencies).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  )
+  const text = await format(root, HOST_PACKAGE_JSON, JSON.stringify(host, null, 2) + '\n')
+  writeFileSync(join(root, HOST_PACKAGE_JSON), text)
+  return true
 }

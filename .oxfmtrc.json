@@ -11,6 +11,7 @@
     "apps/host/android/**",
     "**/.nitro/**",
     "docs/spikes/**",
+    "tools/nv/templates/**",
     "**/node_modules/**",
     ".verify/**",
     "bun.lock"

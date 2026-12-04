@@ -59,6 +59,61 @@ describe('renderModule', () => {
   })
 })
 
+describe('generated README', () => {
+  test('has the placeholder-substituted title and no leftover markers in any file', () => {
+    for (const kind of ['api', 'view'] as const) {
+      const files = renderModule('secure-store', kind)
+      expect(files.get('README.md')!.split('\n')[0]).toBe('# @nitroverse/secure-store')
+      expect(files.get('README.md')).toContain("from '@nitroverse/secure-store'")
+      for (const [path, content] of files) {
+        expect([path, content.includes('**NAME**')]).toEqual([path, false])
+        expect([path, /__[A-Z_]+__/.test(content)]).toEqual([path, false])
+      }
+    }
+  })
+
+  test('contains every section required by the module docs skill, in order', () => {
+    const headings = [
+      ...renderModule('secure-store', 'api')
+        .get('README.md')!
+        .matchAll(/^## (.+)$/gm),
+    ]
+    expect(headings.map((m) => m[1])).toEqual([
+      'Usage',
+      'API',
+      'Platform notes',
+      'Expo equivalent',
+      'Native config',
+    ])
+  })
+
+  test('the formatter ignores the template directory so placeholders survive oxfmt', () => {
+    const config = JSON.parse(readFileSync(join(import.meta.dir, '../../../.oxfmtrc.json'), 'utf8'))
+    expect(config.ignorePatterns).toContain('tools/nv/templates/**')
+    const lint = JSON.parse(readFileSync(join(import.meta.dir, '../../../.oxlintrc.json'), 'utf8'))
+    expect(lint.ignorePatterns).toContain('tools/nv/templates/**')
+  })
+})
+
+describe('view template', () => {
+  test('ships a ready-to-use registered component', () => {
+    const files = renderModule('secure-store', 'view')
+    const component = files.get('src/SecureStoreView.ts')!
+    expect(component).toContain("registerView('SecureStoreView'")
+    expect(component).toContain('...viewPropsSetters')
+    expect(component).toContain("declare module 'nitro-ui-renderer'")
+    expect(component).toContain('interface ViewDefinitionMap')
+    expect(files.get('src/index.ts')).toContain("from './SecureStoreView'")
+    const pkg = JSON.parse(files.get('package.json')!)
+    expect(pkg.peerDependencies['nitro-ui-renderer']).toBeDefined()
+    expect(pkg.devDependencies['@types/react']).toBe('catalog:')
+  })
+
+  test('api modules do not ship view files', () => {
+    expect(renderModule('secure-store', 'api').has('src/SecureStoreView.ts')).toBe(false)
+  })
+})
+
 describe('boilerplateDrift', () => {
   test('a pristine module has no drift', () => {
     write('api')

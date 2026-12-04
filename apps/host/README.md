@@ -20,12 +20,20 @@ Android needs JDK 17 (`JAVA_HOME`), NDK 29.0.14206865, CMake 3.22.1 and `ANDROID
 
 ## How modules are linked
 
-`app.json` has `"modules": ["../../packages/*"]`. NitroUI scans each glob plus `/nitro.json` from the app root,
-and verified in this repo that the `../..` glob does discover workspace modules (`prepare` reports
-"1 app modules" with one module in `packages/`). No `dependencies` entry is needed. Do not use
-`nitro-ui module <Name>` inside the host: it adds `app-<name>` dependencies and a `workspaces` field to package.json.
-All modules and the host must resolve one identical `nitro-core` (pinned in the root catalog), because NitroUI
-compares installed versions strictly.
+A module needs two separate links to the host:
+
+1. **Native link**: `app.json` has `"modules": ["../../packages/*"]`. NitroUI scans each glob plus `/nitro.json` from
+   the app root (verified in this repo that the `../..` glob discovers workspace modules), and wires the iOS and
+   Android native code and nitrogen output in. No `dependencies` entry is needed for this part.
+2. **JS dependency**: to `import '@nitroverse/<name>'` from `src/`, the host must declare
+   `"@nitroverse/<name>": "workspace:*"` in `apps/host/package.json` `dependencies`. Bun only links declared
+   workspace dependencies, so an undeclared module is not resolvable from the host's JS. `nv create-module` adds the
+   entry (sorted) before running `bun install`, and `nv check` fails with `host-dependency-missing` if a module lacks
+   it or `host-dependency-stale` if the host still lists a deleted module.
+
+Do not use `nitro-ui module <Name>` inside the host: it adds `app-<name>` dependencies and a `workspaces` field to
+package.json. All modules and the host must resolve one identical `nitro-core` (pinned in the root catalog), because
+NitroUI compares installed versions strictly.
 
 ## Build output
 

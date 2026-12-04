@@ -19,6 +19,13 @@ export function nitrogenBin(root: string): string {
 
 const SKIP = new Set(['node_modules', 'nitrogen', '.nitro', '.build', '.swiftpm'])
 
+/** Creates a scratch directory unique to this run under the module's gitignored `.nitro/`. */
+export function makeScratchDir(moduleDir: string): string {
+  const nitroDir = join(moduleDir, '.nitro')
+  mkdirSync(nitroDir, { recursive: true })
+  return mkdtempSync(join(nitroDir, 'nv-codegen-'))
+}
+
 /**
  * Runs nitrogen for one module without touching its tree. Nitrogen only accepts an output
  * directory that matches the package's `#nitro/*` import mapping, so the module is copied to a
@@ -30,13 +37,8 @@ export async function generate(
   name: string,
 ): Promise<{ dir: string; cleanup: () => void }> {
   const moduleDir = join(root, 'packages', name)
-  const base = join(moduleDir, '.nitro/nv-codegen')
-  mkdirSync(base, { recursive: true })
-  const scratch = mkdtempSync(join(base, 'run-'))
-  const cleanup = () => {
-    rmSync(scratch, { recursive: true, force: true })
-    rmSync(base, { recursive: true, force: true })
-  }
+  const scratch = makeScratchDir(moduleDir)
+  const cleanup = () => rmSync(scratch, { recursive: true, force: true })
   try {
     for (const entry of readdirSync(moduleDir)) {
       if (!SKIP.has(entry))

@@ -1,1 +1,1 @@
-export { __PASCAL__View } from './specs/__PASCAL__.nitro'
+export { __PASCAL__View, type __PASCAL__ViewProps } from './__PASCAL__View'

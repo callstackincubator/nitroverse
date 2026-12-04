@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Kind } from '../manifest'
-import { listModuleNames } from '../modules'
+import { addHostDependency, listModuleNames } from '../modules'
 import { deriveNames, validateName } from '../names'
 import { renderModule } from '../template'
 import { run, UsageError } from '../util'
@@ -11,7 +11,7 @@ import { codegenCommand } from './codegen'
 export async function createModuleCommand(
   root: string,
   name: string,
-  opts: { kind: Kind; dryRun: boolean; install: boolean },
+  opts: { kind: Kind; dryRun: boolean; install: boolean; ignoreScripts?: boolean },
 ): Promise<number> {
   const error = validateName(name)
   if (error) throw new UsageError(error)
@@ -44,8 +44,16 @@ export async function createModuleCommand(
   if (existsSync(oxfmt)) await run([oxfmt, '--write', `packages/${name}`], root)
   console.log(`created packages/${name}`)
 
+  // Bun only links declared workspace dependencies, so the host needs one to import the module.
+  if (await addHostDependency(root, name)) {
+    console.log(`added @nitroverse/${name} to apps/host/package.json dependencies`)
+  }
+
   if (opts.install) {
-    const install = await run(['bun', 'install'], root)
+    const install = await run(
+      ['bun', 'install', ...(opts.ignoreScripts ? ['--ignore-scripts'] : [])],
+      root,
+    )
     if (install.code !== 0)
       throw new Error(`bun install failed:\n${install.stdout}${install.stderr}`)
     console.log('bun install done')

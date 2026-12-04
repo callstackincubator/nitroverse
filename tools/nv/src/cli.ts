@@ -29,11 +29,13 @@ const STUB_COMMANDS = {
 const commands: Record<string, Command> = {
   'create-module': {
     summary: 'scaffold packages/<name> from the module template',
-    usage: 'nv create-module <name> [--kind api|view] [--dry-run] [--no-install]',
+    usage:
+      'nv create-module <name> [--kind api|view] [--dry-run] [--no-install] [--ignore-scripts]',
     options: {
       kind: { type: 'string', default: 'api' },
       'dry-run': { type: 'boolean', default: false },
       'no-install': { type: 'boolean', default: false },
+      'ignore-scripts': { type: 'boolean', default: false },
     },
     async run(root, v, pos) {
       if (pos.length !== 1) throw new UsageError('expected exactly one <name>')
@@ -44,6 +46,7 @@ const commands: Record<string, Command> = {
         kind: kind.data,
         dryRun,
         install: !dryRun && v['no-install'] !== true,
+        ignoreScripts: v['ignore-scripts'] === true,
       })
     },
   },

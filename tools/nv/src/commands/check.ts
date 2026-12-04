@@ -1,7 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { manifestJsonSchema, manifestSchema, type Kind } from '../manifest'
-import { listModuleNames, readPackageJson } from '../modules'
+import {
+  HOST_PACKAGE_JSON,
+  listModuleNames,
+  listStrayPackageDirs,
+  readHostPackageJson,
+  readPackageJson,
+} from '../modules'
 import { deriveNames } from '../names'
 import { BOILERPLATE_FILES, BOILERPLATE_PACKAGE_FIELDS, renderModule } from '../template'
 import { format, readJson, unifiedDiff, UsageError, type Problem } from '../util'
@@ -103,6 +109,15 @@ export function checkModule(root: string, name: string): Problem[] {
     add('nitro-core-dependency', pkgFile, 'nitro-core must not be in dependencies (use peer + dev)')
   }
 
+  const host = readHostPackageJson(root)
+  if (host && !host.dependencies?.[`@nitroverse/${name}`]) {
+    add(
+      'host-dependency-missing',
+      HOST_PACKAGE_JSON,
+      `apps/host must depend on "@nitroverse/${name}": add "@nitroverse/${name}": "workspace:*" to its dependencies so the host can import the module`,
+    )
+  }
+
   const swiftPath = join(dir, 'Package.swift')
   if (existsSync(swiftPath) && /\.macOS\b/.test(readFileSync(swiftPath, 'utf8'))) {
     add('macos-platform', 'Package.swift', 'Package.swift must not declare .macOS (iOS only)')
@@ -114,6 +129,31 @@ export function checkModule(root: string, name: string): Problem[] {
 
   if (!existsSync(join(dir, 'nitrogen/generated'))) {
     add('codegen-missing', 'nitrogen/generated', 'nitrogen/generated is missing (run `nv codegen`)')
+  }
+  return problems
+}
+
+/** Repo-level problems: stale host dependencies and packages that are not modules. */
+export function repoProblems(root: string): Problem[] {
+  const problems: Problem[] = []
+  const host = readHostPackageJson(root)
+  for (const dep of Object.keys(host?.dependencies ?? {})) {
+    const match = /^@nitroverse\/(.+)$/.exec(dep)
+    if (match && !existsSync(join(root, 'packages', match[1]!, 'package.json'))) {
+      problems.push({
+        code: 'host-dependency-stale',
+        file: HOST_PACKAGE_JSON,
+        message: `apps/host depends on "${dep}" but packages/${match[1]} does not exist; remove the dependency`,
+      })
+    }
+  }
+  for (const dir of listStrayPackageDirs(root)) {
+    problems.push({
+      code: 'not-a-module',
+      file: `packages/${dir}`,
+      severity: 'warning',
+      message: `packages/${dir} has no nitro.json, so it is not linked as a native module (remove it, or add it to NON_MODULE_PACKAGES in tools/nv/src/modules.ts if it is intentional)`,
+    })
   }
   return problems
 }
@@ -146,6 +186,7 @@ export async function runChecks(root: string, only: string[]): Promise<CheckRepo
 
   const repo: Problem[] = []
   if (!only.length) {
+    repo.push(...repoProblems(root))
     // An invalid manifest is already reported per module; the catalog cannot be built from it.
     if (!(await catalogIsCurrent(root).catch(() => true))) {
       repo.push({
@@ -167,7 +208,10 @@ export async function runChecks(root: string, only: string[]): Promise<CheckRepo
     }
   }
   if (repo.length) modules.push({ name: '(repo)', problems: repo })
-  return { ok: modules.every((m) => m.problems.length === 0), modules }
+  return {
+    ok: modules.every((m) => m.problems.every((p) => p.severity === 'warning')),
+    modules,
+  }
 }
 
 export async function checkCommand(root: string, only: string[], json: boolean): Promise<number> {
@@ -177,9 +221,11 @@ export async function checkCommand(root: string, only: string[], json: boolean):
     for (const m of report.modules) {
       if (!m.problems.length) console.log(`ok    ${m.name}`)
       else {
-        console.log(`FAIL  ${m.name}`)
+        const failed = m.problems.some((p) => p.severity !== 'warning')
+        console.log(`${failed ? 'FAIL' : 'warn'}  ${m.name}`)
         for (const p of m.problems) {
-          console.log(`  [${p.code}] ${p.message.split('\n').join('\n    ')}`)
+          const level = p.severity === 'warning' ? 'warning ' : ''
+          console.log(`  ${level}[${p.code}] ${p.message.split('\n').join('\n    ')}`)
         }
       }
     }

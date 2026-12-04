@@ -36,6 +36,32 @@ describe('validateName', () => {
     expect(validateName(name)).toBeNull()
   })
 
+  test.each([
+    'std',
+    'margelo',
+    'nitro',
+    'nitroverse',
+    'facebook',
+    'jni',
+    'swift',
+    'react',
+    'hermes',
+    'android',
+    'ios',
+    'objc',
+    'foundation',
+    'kotlin',
+    'java',
+  ])('rejects C++ / platform namespace clash %p', (name) => {
+    expect(validateName(name)).toContain('reserved')
+    expect(() => deriveNames(name)).toThrow()
+  })
+
+  test('reserved words are matched on the flattened name only', () => {
+    expect(validateName('react-native')).toBeNull()
+    expect(validateName('java-bridge')).toBeNull()
+  })
+
   test('rejects reserved native words', () => {
     expect(validateName('class')).toContain('reserved')
     expect(() => deriveNames('default')).toThrow()

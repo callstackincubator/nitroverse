@@ -53,8 +53,12 @@ export function renderModule(name: string, kind: Kind): Map<string, string> {
   if (kind === 'view') {
     const pkg = JSON.parse(files.get('package.json')!) as {
       devDependencies: Record<string, string>
+      peerDependencies: Record<string, string>
     }
+    // The view component imports the renderer at runtime, so the host must provide it.
+    pkg.peerDependencies['nitro-ui-renderer'] = '>=0.3.0-0'
     pkg.devDependencies['nitro-ui-renderer'] = 'catalog:'
+    pkg.devDependencies['@types/react'] = 'catalog:'
     files.set('package.json', JSON.stringify(pkg, null, 2) + '\n')
   }
   return files
