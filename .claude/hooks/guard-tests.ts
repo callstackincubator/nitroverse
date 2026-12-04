@@ -5,8 +5,10 @@
  * Reads the hook JSON from stdin. Exits 2 (block, reason on stderr) when a tool call would
  * - add skip/only markers to a test file,
  * - remove test cases from a test file (net decrease, or emptying/overwriting it),
- * - delete / move away / truncate test files via Bash (rm [-r], git [-C dir] rm, mv, find -delete,
- *   `> file`, tee, truncate).
+ * - delete / move away / overwrite / truncate test files via Bash (rm [-r], unlink, git [-C dir] rm,
+ *   mv, cp over an existing test, sed -i / perl -i, git stash push -- <tests>, find -delete,
+ *   `> file`, tee, truncate),
+ * - force-push via `git [-C dir] push` (the settings.json deny patterns only see `git push ...`).
  * Exits 0 otherwise. Dependency-free and fast on purpose.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -20,6 +22,8 @@ import {
 export { countSkipMarkers, countTestCases, isTestFile }
 
 export type HookInput = {
+  /** Directory the tool call runs in; relative paths resolve against it. */
+  cwd?: string
   tool_name?: string
   tool_input?: Record<string, unknown>
 }
@@ -261,6 +265,45 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
     return ALLOW
   }
 
+  if (cmd === 'sed' || cmd === 'perl') {
+    const args = tokens.slice(i + 1)
+    const inPlace = args.some(
+      (t) =>
+        isFlag(t) &&
+        (t.text === '--in-place' ||
+          t.text.startsWith('--in-place=') ||
+          (!t.text.startsWith('--') && /^-[a-zA-Z]*i/.test(t.text))),
+    )
+    if (inPlace) {
+      const hit = args.find((t) => !isFlag(t) && isTestFile(t.text))
+      if (hit) {
+        return block(
+          `\`${cmd} -i\` edits test file ${hit.text} in place without a check. Use the Edit tool so the change can be checked. ${MSG_ASK}`,
+        )
+      }
+    }
+    return ALLOW
+  }
+
+  if (cmd === 'cp') {
+    const args = tokens.slice(i + 1)
+    // -n / --no-clobber never overwrites.
+    if (args.some((t) => t.text === '-n' || t.text === '--no-clobber')) return ALLOW
+    const paths = args.filter((t) => !isFlag(t)).map((t) => t.text)
+    const dest = paths.at(-1)
+    if (dest !== undefined && paths.length >= 2) {
+      const intoDir = dest.endsWith('/') || isDirectory(abs(dest))
+      const targets = intoDir
+        ? paths.slice(0, -1).map((src) => join(dest, src.split('/').pop() ?? src))
+        : [dest]
+      const hit = targets.find((t) => isTestFile(t) && existsSync(abs(t)))
+      if (hit) {
+        return block(`\`cp\` would overwrite existing test file ${hit}. ${MSG_ASK}`)
+      }
+    }
+    return ALLOW
+  }
+
   let verb = cmd
   let rest = tokens.slice(i + 1)
   const isGit = cmd === 'git'
@@ -278,7 +321,39 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
     verb = rest[k]?.text ?? ''
     rest = rest.slice(k + 1)
   }
-  if (verb !== 'rm' && verb !== 'mv') return ALLOW
+  if (isGit && verb === 'push') {
+    const forced = rest.some(
+      (t) =>
+        !t.quoted &&
+        (t.text === '--force' ||
+          t.text.startsWith('--force-with-lease') ||
+          t.text === '--force-if-includes' ||
+          /^-[a-zA-Z]*f[a-zA-Z]*$/.test(t.text) ||
+          t.text.startsWith('+') ||
+          t.text.includes(':+')),
+    )
+    if (forced) {
+      return block('force-pushing is not allowed (git push --force / -f / +refspec).')
+    }
+    return ALLOW
+  }
+  if (isGit && verb === 'stash') {
+    const sub = rest[0]?.text
+    if (sub === 'push' || sub === 'save' || sub === '-p' || sub === '--patch') {
+      const hit = rest.find(
+        (t) =>
+          !isFlag(t) &&
+          (isTestFile(t.text) || (isDirectory(abs(t.text)) && testFilesIn(abs(t.text)).length)),
+      )
+      if (hit) {
+        return block(
+          `\`git stash push\` of test path ${hit.text} reverts the tests in the working tree. ${MSG_ASK}`,
+        )
+      }
+    }
+    return ALLOW
+  }
+  if (verb !== 'rm' && verb !== 'mv' && verb !== 'unlink') return ALLOW
 
   const recursive = rest.some(
     (t) => isFlag(t) && (/^-[a-zA-Z]*[rR]/.test(t.text) || t.text === '--recursive'),
@@ -287,9 +362,13 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
   const victims = verb === 'mv' ? args.slice(0, -1) : args
   const dest = verb === 'mv' ? args[args.length - 1] : undefined
 
+  if (dest !== undefined && isTestFile(dest) && !isDirectory(abs(dest)) && existsSync(abs(dest))) {
+    return block(`\`mv\` would overwrite existing test file ${dest}. ${MSG_ASK}`)
+  }
+
   for (const victim of victims) {
     const named = isTestFile(victim) || /(^|\/)__tests__\/?$/.test(victim)
-    if (verb === 'rm') {
+    if (verb === 'rm' || verb === 'unlink') {
       let hit = named
       if (!hit && recursive) {
         const targets = /[*?[]/.test(victim)
@@ -305,7 +384,7 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
       }
       if (hit) {
         return block(
-          `\`rm\` on test file(s) under ${victim}. Deleting tests is not allowed. ${MSG_ASK}`,
+          `\`${verb}\` on test file(s) under ${victim}. Deleting tests is not allowed. ${MSG_ASK}`,
         )
       }
       continue
@@ -339,10 +418,12 @@ export function checkBash(command: string, context: BashContext = {}): Verdict {
 export function evaluate(input: HookInput): Verdict {
   const tool = input.tool_name ?? ''
   const ti = input.tool_input ?? {}
+  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
   if (tool === 'Bash') {
-    return typeof ti.command === 'string' ? checkBash(ti.command) : ALLOW
+    return typeof ti.command === 'string' ? checkBash(ti.command, { cwd }) : ALLOW
   }
-  const path = typeof ti.file_path === 'string' ? ti.file_path : ''
+  const given = typeof ti.file_path === 'string' ? ti.file_path : ''
+  const path = given ? resolve(cwd, given) : ''
   if (!path || !isTestFile(path)) return ALLOW
   if (tool === 'Write') {
     const content = typeof ti.content === 'string' ? ti.content : ''

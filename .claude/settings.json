@@ -18,12 +18,7 @@
       "Edit(/.github/**)",
       "Edit(**/nitrogen/generated/**)",
       "Edit(/quarantine.json)",
-      "Edit(/tools/guards/**)",
-      "Write(/.claude/**)",
-      "Write(/.github/**)",
-      "Write(**/nitrogen/generated/**)",
-      "Write(/quarantine.json)",
-      "Write(/tools/guards/**)"
+      "Edit(/tools/guards/**)"
     ]
   },
   "hooks": {

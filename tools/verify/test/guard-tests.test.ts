@@ -295,6 +295,91 @@ describe('Bash (filesystem aware)', () => {
   })
 })
 
+describe('Bash (overwrite, in-place edit, stash, git -C push)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'guard-more-'))
+  mkdirSync(join(root, 'pkg'), { recursive: true })
+  writeFileSync(join(root, 'pkg/a.test.ts'), "it('a', f)\n")
+  writeFileSync(join(root, 'pkg/new.ts'), 'export {}\n')
+  const check = (command: string) => checkBash(command, { cwd: root, root })
+  const blockedAll = (commands: string[]) => {
+    for (const c of commands) expect([c, blocked(check(c))]).toEqual([c, true])
+  }
+  const allowedAll = (commands: string[]) => {
+    for (const c of commands) expect([c, blocked(check(c))]).toEqual([c, false])
+  }
+
+  it('blocks unlink of a test file', () => {
+    blockedAll(['unlink pkg/a.test.ts'])
+    allowedAll(['unlink pkg/new.ts'])
+  })
+  it('blocks cp or mv over an existing test file but not onto a new one', () => {
+    blockedAll([
+      'cp pkg/new.ts pkg/a.test.ts',
+      'cp -f /tmp/x pkg/a.test.ts',
+      'cp pkg/a.test.ts pkg/',
+      'mv pkg/new.ts pkg/a.test.ts',
+    ])
+    allowedAll([
+      'cp pkg/a.test.ts pkg/b.test.ts',
+      'cp -n pkg/new.ts pkg/a.test.ts',
+      'cp pkg/new.ts pkg/other.ts',
+    ])
+  })
+  it('blocks in-place sed and perl on test files', () => {
+    blockedAll([
+      "sed -i 's/a/b/' pkg/a.test.ts",
+      "sed -i.bak 's/a/b/' pkg/a.test.ts",
+      "sed -ni 's/a/b/p' pkg/a.test.ts",
+      "sed --in-place 's/a/b/' pkg/a.test.ts",
+      "perl -i -pe 's/a/b/' pkg/a.test.ts",
+      "perl -pi -e 's/a/b/' pkg/a.test.ts",
+    ])
+    allowedAll([
+      "sed -i 's/a/b/' pkg/new.ts",
+      'sed -n 1,5p pkg/a.test.ts',
+      "sed 's/a/b/' pkg/a.test.ts",
+      "perl -pe 's/a/b/' pkg/a.test.ts",
+    ])
+  })
+  it('blocks git stash push of test paths', () => {
+    blockedAll([
+      'git stash push -- pkg/a.test.ts',
+      'git stash push -m wip pkg/a.test.ts',
+      'git stash push -- pkg',
+    ])
+    allowedAll(['git stash push -- pkg/new.ts', 'git stash list'])
+  })
+  it('blocks force-pushing through git -C and global options', () => {
+    blockedAll([
+      'git -C /repo push --force origin main',
+      'git -C /repo push -f',
+      'git -C /repo push origin +main',
+      'git -C /repo push --force-with-lease',
+      'git -c user.name=x push -fu origin HEAD',
+      'git push origin HEAD:+main',
+    ])
+    allowedAll(['git -C /repo push origin main', 'git -C /repo push -u origin feat/x'])
+  })
+  it('resolves relative paths against the cwd from the hook input', () => {
+    const verdict = evaluate({
+      cwd: join(root, 'pkg'),
+      tool_name: 'Bash',
+      tool_input: { command: 'cp new.ts a.test.ts' },
+    })
+    expect(verdict.block).toBe(true)
+    const write = evaluate({
+      cwd: join(root, 'pkg'),
+      tool_name: 'Write',
+      tool_input: { file_path: 'a.test.ts', content: '' },
+    })
+    expect(write.block).toBe(true)
+    expect(
+      evaluate({ cwd: root, tool_name: 'Bash', tool_input: { command: 'cp new.ts a.test.ts' } })
+        .block,
+    ).toBe(false)
+  })
+})
+
 describe('.claude/settings.json', () => {
   const settings = JSON.parse(
     readFileSync(join(import.meta.dir, '../../../.claude/settings.json'), 'utf8'),
@@ -302,17 +387,18 @@ describe('.claude/settings.json', () => {
   const deny = settings.permissions.deny
 
   it('denies editing guard, CI and agent configuration', () => {
-    for (const tool of ['Edit', 'Write']) {
-      for (const path of [
-        '/.claude/**',
-        '/.github/**',
-        '/quarantine.json',
-        '/tools/guards/**',
-        '**/nitrogen/generated/**',
-      ]) {
-        expect(deny).toContain(`${tool}(${path})`)
-      }
+    // Edit(path) rules cover every built-in file-writing tool (Write, NotebookEdit); a
+    // Write(path) rule never matches, so none is configured.
+    for (const path of [
+      '/.claude/**',
+      '/.github/**',
+      '/quarantine.json',
+      '/tools/guards/**',
+      '**/nitrogen/generated/**',
+    ]) {
+      expect(deny).toContain(`Edit(${path})`)
     }
+    expect(deny.filter((rule) => rule.startsWith('Write('))).toEqual([])
   })
   it('denies force-push variants and publishing', () => {
     for (const rule of [
