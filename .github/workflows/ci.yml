@@ -7,7 +7,7 @@
 #   ios      blacksmith-12vcpu-macos-27     xcodebuild of apps/host (Xcode 27)
 #   android  blacksmith-8vcpu-ubuntu-2404   gradle + CMake build of apps/host
 # Job names (check / ios / android) are meant to become required status checks; keep them stable.
-# The test-integrity and generated-files guards live in guards.yml.
+# The test-integrity guard lives in guards.yml, the generated-files guard in guard-generated-files.yml.
 #
 # Native caches are keyed by tools/guards/native-fingerprint.ts (hash of lockfile, host and module
 # native sources). Restore keys fall back to the newest cache of the same platform, so builds stay
@@ -83,6 +83,10 @@ jobs:
           xcodebuild -version
           xcode-select -p
           swift --version
+
+      # The simulator runtime is a separate download on a fresh Xcode.
+      - name: Ensure the iOS simulator platform
+        run: xcodebuild -showsdks | grep -q iphonesimulator || xcodebuild -downloadPlatform iOS
 
       # The cache key includes the exact Xcode build so a toolchain update never reuses stale output.
       - id: xcode

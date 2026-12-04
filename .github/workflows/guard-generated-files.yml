@@ -1,0 +1,46 @@
+# Nitroverse generated-files guard: hand-edited or stale generated files fail the PR.
+#
+# Kept apart from guards.yml, which also runs on label events: label runs share its concurrency
+# group per action and must never cancel or skip this job. This workflow does not trigger on
+# label events at all. Job name (guard/generated-files) is meant to become a required check.
+# Runners: Blacksmith only; there is NO GitHub-hosted fallback.
+name: Guard generated files
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-generated-files-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  generated-files:
+    name: guard/generated-files
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Flag hand-edited generated files
+        run: bun tools/guards/generated-files.ts --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      - name: Nitrogen output matches a fresh regeneration
+        run: bun nv codegen --check
+
+      - name: Host catalog matches a fresh regeneration
+        run: bun nv catalog --check

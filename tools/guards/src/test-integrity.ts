@@ -13,6 +13,7 @@ export const PROTECTED_PATTERNS: RegExp[] = [
   /^tools\/guards\//,
   // The guard's own wiring and the agent-side guard configuration.
   /^\.github\/workflows\/guards\.yml$/,
+  /^\.github\/workflows\/guard-generated-files\.yml$/,
   /^\.github\/actions\//,
   /^\.github\/CODEOWNERS$/,
   /^\.claude\//,

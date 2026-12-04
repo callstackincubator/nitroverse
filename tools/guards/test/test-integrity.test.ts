@@ -310,6 +310,7 @@ describe('new long timeouts', () => {
 describe('protected guard wiring', () => {
   test.each([
     '.github/workflows/guards.yml',
+    '.github/workflows/guard-generated-files.yml',
     '.github/actions/setup-bun/action.yml',
     '.github/CODEOWNERS',
     '.claude/settings.json',
