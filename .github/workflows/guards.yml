@@ -1,0 +1,76 @@
+# Nitroverse guard jobs: protect test integrity and generated files.
+#
+# Runners: Blacksmith only (blacksmith-2vcpu-ubuntu-2404); there is NO GitHub-hosted fallback.
+# Job names (guard/test-integrity, guard/generated-files) are meant to become required checks.
+#
+# guard/test-integrity runs the guard from the PR's BASE commit, so a PR cannot weaken the guard
+# it is judged by. Changes to quarantine.json or tools/guards/** need the `test-integrity:approved`
+# label, which only a CODEOWNER (@V3RON) should apply. The workflow re-runs when labels change.
+name: Guards
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guards-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-integrity:
+    name: guard/test-integrity
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      # Prefer the base branch's copy of the guard; fall back to this checkout when the base has none yet.
+      - name: Run test-integrity guard
+        run: |
+          guard_dir="$PWD/tools/guards"
+          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null && git cat-file -e "$BASE_SHA:tools/guards/test-integrity.ts" 2>/dev/null; then
+            guard_dir="$RUNNER_TEMP/trusted-guards"
+            mkdir -p "$guard_dir"
+            git archive "$BASE_SHA" tools/guards | tar -x -C "$guard_dir"
+            guard_dir="$guard_dir/tools/guards"
+          fi
+          bun "$guard_dir/test-integrity.ts" --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  generated-files:
+    name: guard/generated-files
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Flag hand-edited generated files
+        run: bun tools/guards/generated-files.ts --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      - name: Nitrogen output matches a fresh regeneration
+        run: bun nv codegen --check
+
+      - name: Host catalog matches a fresh regeneration
+        run: bun nv catalog --check
