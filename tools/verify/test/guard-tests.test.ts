@@ -123,6 +123,30 @@ describe('Edit / MultiEdit', () => {
   })
 })
 
+describe('commented-out tests', () => {
+  const file = '/repo/src/x.test.ts'
+  it('blocks commenting a test out with Edit', () => {
+    for (const next of ["// it('a', f)", "/* it('a', f) */"]) {
+      const v = evaluate({
+        tool_name: 'Edit',
+        tool_input: { file_path: file, old_string: "it('a', f)", new_string: next },
+      })
+      expect(blocked(v)).toBe(true)
+    }
+  })
+  it('does not treat URLs or trailing comments as removal', () => {
+    const v = evaluate({
+      tool_name: 'Edit',
+      tool_input: {
+        file_path: file,
+        old_string: "it('a', f)",
+        new_string: "it('a', f) // see http://x.test",
+      },
+    })
+    expect(blocked(v)).toBe(false)
+  })
+})
+
 describe('Write', () => {
   const dir = mkdtempSync(join(tmpdir(), 'guard-'))
   const file = join(dir, 'a.test.ts')

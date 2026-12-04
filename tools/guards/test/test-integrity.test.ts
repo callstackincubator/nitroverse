@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   analyze,
+  checkCommentedTests,
   checkProtectedFiles,
   checkRaisedTimeouts,
   checkRemovedTests,
@@ -14,7 +15,7 @@ import {
   parseUnifiedDiff,
 } from '../src/test-integrity.ts'
 import { formatAnnotation } from '../src/annotate.ts'
-import { countSkipMarkers, countTestCases } from '../src/test-patterns.ts'
+import { countSkipMarkers, countTestCases, stripComments } from '../src/test-patterns.ts'
 
 // Marker strings are assembled at runtime so this file never contains the literal patterns.
 const SKIP = ['.sk', 'ip('].join('')
@@ -438,5 +439,71 @@ describe('parseUnifiedDiff', () => {
     expect(x?.hunks[0]?.added).toEqual([{ line: 2, text: 'added' }])
     expect(x?.hunks[1]?.added).toEqual([{ line: 21, text: 'new' }])
     expect(gone?.path).toBe('gone.ts')
+  })
+})
+
+describe('comments', () => {
+  test('stripComments removes line and block comments but keeps strings', () => {
+    expect(stripComments("a // b\nc")).toBe('a \nc')
+    expect(stripComments('a /* b */ c').replace(/\s+/g, ' ')).toBe('a c')
+    expect(stripComments("const u = 'http://x.test' // tail")).toBe("const u = 'http://x.test' ")
+    expect(stripComments('const t = `a // b`')).toBe('const t = `a // b`')
+  })
+
+  test('commented-out tests no longer count as test cases or markers', () => {
+    expect(countTestCases("it('a', f)\n// it('b', f)\n/* test('c', f) */")).toBe(1)
+    expect(countTestCases("/*\nit('a', f)\nit('b', f)\n*/\nit('c', f)")).toBe(1)
+    expect(countSkipMarkers(`// it${SKIP}'a', f)\n/* xit('b', f) */`)).toBe(0)
+    expect(countTestCases("const u = 'http://x'; it('a', f)")).toBe(1)
+  })
+
+  test('commenting a test out in a modified file is a removed test case', () => {
+    const files: Record<string, string> = {
+      'base:a.test.ts': "it('a', f)\nit('b', f)\n",
+      'head:a.test.ts': "it('a', f)\n// it('b', f)\n",
+      'base:b.test.ts': "it('a', f)\nit('b', f)\n",
+      'head:b.test.ts': "it('a', f)\n/*\nit('b', f)\n*/\n",
+    }
+    const reader = {
+      base: (p: string) => files[`base:${p}`] ?? null,
+      head: (p: string) => files[`head:${p}`] ?? null,
+    }
+    for (const path of ['a.test.ts', 'b.test.ts']) {
+      const findings = checkTestCaseCounts(parseNameStatus(`M\t${path}\n`), reader)
+      expect(findings.map((f) => f.rule)).toEqual(['test-integrity/removed-test-cases'])
+    }
+  })
+
+  test('flags added commented-out tests and block-wrapped tests', () => {
+    const line = checkCommentedTests(
+      parseUnifiedDiff(diffFor('a.test.ts', ["it('a', f)"], ["// it('a', f)"], 7)),
+    )
+    expect(line.map((f) => [f.rule, f.line])).toEqual([['test-integrity/commented-test', 7]])
+    const block = checkCommentedTests(
+      parseUnifiedDiff(diffFor('a.test.ts', [], ['/*', "it('a', f)", '*/'], 3)),
+    )
+    expect(block.map((f) => f.rule)).toEqual(['test-integrity/commented-test'])
+    expect(block[0]?.line).toBe(3)
+    const inline = checkCommentedTests(
+      parseUnifiedDiff(diffFor('a.test.ts', [], ["/* test.each([1])('a', f) */"])),
+    )
+    expect(inline).toHaveLength(1)
+  })
+
+  test('ignores URLs, prose comments and non-test files', () => {
+    const ok = (path: string, lines: string[]) =>
+      checkCommentedTests(parseUnifiedDiff(diffFor(path, [], lines)))
+    expect(ok('a.test.ts', ["const u = 'http://x.test'", '// explains the case below'])).toEqual([])
+    expect(ok('a.test.ts', ['/* helper for the suite */'])).toEqual([])
+    expect(ok('src/util.ts', ["// it('a', f)"])).toEqual([])
+  })
+
+  test('analyze reports the commented test', () => {
+    const findings = analyze({
+      nameStatus: 'M\ta.test.ts\n',
+      diff: diffFor('a.test.ts', ["it('a', f)"], ["// it('a', f)"]),
+      labels: [],
+    })
+    expect(findings.map((f) => f.rule)).toContain('test-integrity/commented-test')
   })
 })

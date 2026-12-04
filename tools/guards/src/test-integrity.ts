@@ -227,6 +227,43 @@ export function checkSkippedTests(diffs: FileDiff[]): Finding[] {
 }
 
 // ---------------------------------------------------------------------------
+// commented-out tests
+
+const LINE_COMMENTED_TEST = /^\s*\/\/\s*(it|test|describe)(\.\w+)?\s*\(/
+const BLOCK_COMMENTED_TEST = /(^|\n)[ \t]*(?:\/\*+|\*)?[ \t]*(it|test|describe)(\.\w+)?\s*\(/
+
+/**
+ * Added lines that comment a test out: `// it(...)` or a block comment containing a test call.
+ * (Comments are also ignored by the case counter, so this is the explanatory half of the guard.)
+ */
+export function checkCommentedTests(diffs: FileDiff[]): Finding[] {
+  const findings: Finding[] = []
+  for (const diff of diffs) {
+    if (!isCodeTestFile(diff.path)) continue
+    for (const hunk of diff.hunks) {
+      const report = (line: number, text: string) =>
+        findings.push({
+          rule: 'test-integrity/commented-test',
+          file: diff.path,
+          line,
+          message: `Added line comments out a test: ${text.trim()}`,
+        })
+      for (const added of hunk.added) {
+        if (LINE_COMMENTED_TEST.test(added.text)) report(added.line, added.text)
+      }
+      const joined = hunk.added.map((a) => a.text).join('\n')
+      for (const m of joined.matchAll(/\/\*[\s\S]*?(?:\*\/|$)/g)) {
+        if (!BLOCK_COMMENTED_TEST.test(m[0].slice(m[0].startsWith('/**') ? 3 : 2))) continue
+        const before = joined.slice(0, m.index).split('\n').length - 1
+        const first = hunk.added[before]
+        if (first) report(first.line, first.text)
+      }
+    }
+  }
+  return findings
+}
+
+// ---------------------------------------------------------------------------
 // raised timeouts
 
 /** Timeout applied by the test runners when none is configured. */
@@ -334,6 +371,7 @@ export function analyze({ nameStatus, diff, labels, read }: AnalyzeInput): Findi
     ...checkRemovedTests(entries),
     ...(read ? checkTestCaseCounts(entries, read) : []),
     ...checkSkippedTests(diffs),
+    ...checkCommentedTests(diffs),
     ...checkRaisedTimeouts(diffs),
     ...(labels === null ? [] : checkProtectedFiles(entries, labels)),
   ]
