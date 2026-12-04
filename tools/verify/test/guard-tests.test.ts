@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -11,6 +11,19 @@ import {
 } from '../../../.claude/hooks/guard-tests.ts'
 
 const blocked = (v: { block: boolean }) => v.block
+
+// Skip markers are assembled at runtime so this file never contains the literal patterns
+// (the CI guard flags added lines that do).
+const IT_SKIP = ['it.', 'skip('].join('')
+const DESCRIBE_SKIP = ['describe.', 'skip('].join('')
+const IT_ONLY = ['it.', 'only('].join('')
+const DESCRIBE_ONLY = ['describe.', 'only('].join('')
+const XIT = ['x', 'it('].join('')
+const FIT = ['f', 'it('].join('')
+const XDESCRIBE = ['x', 'describe('].join('')
+const SKIP_IF = ['test.sk', 'ipIf(isCI)'].join('')
+const ONLY_IF = ['it.on', 'lyIf(flag)'].join('')
+const DESCRIBE_IF = ['describe.', 'if(flag)'].join('')
 
 describe('isTestFile', () => {
   it('matches test, spec and harness files and __tests__ dirs', () => {
@@ -34,14 +47,20 @@ describe('isTestFile', () => {
 
 describe('counters', () => {
   it('counts skip/only markers', () => {
-    expect(countSkipMarkers("it.skip('a', () => {})")).toBe(1)
-    expect(countSkipMarkers('describe.skip(`x`, f)')).toBe(1)
-    expect(countSkipMarkers('it.only("a", f); xit("b", f); fit("c", f); xdescribe("d", f)')).toBe(4)
+    expect(countSkipMarkers(`${IT_SKIP}'a', () => {})`)).toBe(1)
+    expect(countSkipMarkers(`${DESCRIBE_SKIP}\`x\`, f)`)).toBe(1)
+    expect(
+      countSkipMarkers(`${IT_ONLY}"a", f); ${XIT}"b", f); ${FIT}"c", f); ${XDESCRIBE}"d", f)`),
+    ).toBe(4)
+    expect(countSkipMarkers(`${SKIP_IF}('a', f); ${ONLY_IF}('b', f); ${DESCRIBE_IF}('c', f)`)).toBe(
+      3,
+    )
     expect(countSkipMarkers("it('a', () => { expect(skip).toBe(1) })")).toBe(0)
   })
   it('counts test cases', () => {
     expect(countTestCases("it('a', f)\ntest('b', f)\n  it.each([1])('c', f)")).toBe(3)
     expect(countTestCases('const wait = 1; submit(1)')).toBe(0)
+    expect(countTestCases(`${SKIP_IF}('a', f)\n${IT_SKIP}'b', f)`)).toBe(2)
   })
 })
 
@@ -50,7 +69,7 @@ describe('Edit / MultiEdit', () => {
   it('blocks adding .skip', () => {
     const v = evaluate({
       tool_name: 'Edit',
-      tool_input: { file_path: file, old_string: "it('a', f)", new_string: "it.skip('a', f)" },
+      tool_input: { file_path: file, old_string: "it('a', f)", new_string: `${IT_SKIP}'a', f)` },
     })
     expect(blocked(v)).toBe(true)
   })
@@ -59,10 +78,19 @@ describe('Edit / MultiEdit', () => {
       tool_name: 'MultiEdit',
       tool_input: {
         file_path: file,
-        edits: [{ old_string: "describe('a'", new_string: "describe.only('a'" }],
+        edits: [{ old_string: "describe('a'", new_string: `${DESCRIBE_ONLY}'a'` }],
       },
     })
     expect(blocked(v)).toBe(true)
+  })
+  it('blocks adding conditional skips', () => {
+    for (const marker of [SKIP_IF, ONLY_IF, DESCRIBE_IF]) {
+      const v = evaluate({
+        tool_name: 'Edit',
+        tool_input: { file_path: file, old_string: "it('a', f)", new_string: `${marker}('a', f)` },
+      })
+      expect(blocked(v)).toBe(true)
+    }
   })
   it('blocks removing test cases', () => {
     const v = evaluate({
@@ -89,7 +117,7 @@ describe('Edit / MultiEdit', () => {
   it('ignores non-test files', () => {
     const v = evaluate({
       tool_name: 'Edit',
-      tool_input: { file_path: '/repo/src/a.ts', old_string: 'x', new_string: 'it.skip(' },
+      tool_input: { file_path: '/repo/src/a.ts', old_string: 'x', new_string: IT_SKIP },
     })
     expect(blocked(v)).toBe(false)
   })
@@ -114,7 +142,7 @@ describe('Write', () => {
   it('blocks new file with skip', () => {
     const v = evaluate({
       tool_name: 'Write',
-      tool_input: { file_path: join(dir, 'new.spec.ts'), content: "xit('a', f)" },
+      tool_input: { file_path: join(dir, 'new.spec.ts'), content: `${XIT}'a', f)` },
     })
     expect(blocked(v)).toBe(true)
   })
@@ -161,6 +189,136 @@ describe('Bash', () => {
       'echo rm a.test.ts',
     ]) {
       expect(blocked(checkBash(c))).toBe(false)
+    }
+  })
+})
+
+describe('Bash (filesystem aware)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'guard-bash-'))
+  mkdirSync(join(root, 'pkg/src'), { recursive: true })
+  mkdirSync(join(root, 'other'), { recursive: true })
+  writeFileSync(join(root, 'pkg/a.test.ts'), "it('a', f)\n")
+  writeFileSync(join(root, 'pkg/src/x.ts'), 'export {}\n')
+  writeFileSync(join(root, 'other/y.ts'), 'export {}\n')
+  const check = (command: string) => checkBash(command, { cwd: root, root })
+  const blockedAll = (commands: string[]) => {
+    for (const c of commands) expect([c, blocked(check(c))]).toEqual([c, true])
+  }
+  const allowedAll = (commands: string[]) => {
+    for (const c of commands) expect([c, blocked(check(c))]).toEqual([c, false])
+  }
+
+  it('blocks recursive rm of a directory that contains test files', () => {
+    blockedAll([
+      'rm -rf pkg',
+      'rm -r pkg/',
+      'git rm -r pkg',
+      'rm -rf pkg/*',
+      'cd pkg && rm -rf ../pkg',
+    ])
+  })
+  it('allows recursive rm of directories without tests', () => {
+    allowedAll(['rm -rf other', 'rm -rf pkg/src', 'rm -rf node_modules', 'rm -rf pkg/src/x.ts'])
+  })
+  it('blocks find -delete with test-ish patterns or over test directories', () => {
+    blockedAll([
+      "find . -name '*.test.ts' -delete",
+      'find pkg -iname "*spec*" -delete',
+      'find . -path "*/__tests__/*" -exec rm {} +',
+      'find pkg -type f -delete',
+    ])
+  })
+  it('allows unrelated find usage', () => {
+    allowedAll([
+      "find other -name '*.log' -delete",
+      "find . -name '*.test.ts'",
+      "find . -name '*.tmp' -exec rm {} \\;",
+      'find other -type f -delete',
+    ])
+  })
+  it('blocks git -C <dir> rm of test files', () => {
+    blockedAll(['git -C pkg rm a.test.ts', 'git -c core.x=1 -C pkg rm -f a.test.ts'])
+    allowedAll(['git -C pkg rm src/x.ts', 'git -C pkg status'])
+  })
+  it('blocks moving tests outside the repo or to non-test names', () => {
+    blockedAll([
+      'mv pkg/a.test.ts /elsewhere/b.test.ts',
+      'mv pkg/a.test.ts ../b.test.ts',
+      'mv pkg/a.test.ts pkg/a.txt',
+      'git mv pkg/a.test.ts pkg/a.bak',
+      'mv pkg /tmp/pkg-backup',
+    ])
+    allowedAll([
+      'mv pkg/a.test.ts pkg/b.test.ts',
+      'mv pkg/a.test.ts other/',
+      'mv other/y.ts other/z.ts',
+    ])
+  })
+  it('blocks truncating or overwriting existing test files', () => {
+    blockedAll([
+      ': > pkg/a.test.ts',
+      '> pkg/a.test.ts',
+      'echo hi >pkg/a.test.ts',
+      'cat /dev/null > pkg/a.test.ts',
+      'tee pkg/a.test.ts',
+      'truncate -s 0 pkg/a.test.ts',
+    ])
+  })
+  it('allows appending, new test files and non-test redirects', () => {
+    allowedAll([
+      'echo x >> pkg/a.test.ts',
+      'echo x > pkg/new.test.ts',
+      'echo x > pkg/src/x.ts',
+      'bun test 2>&1 | tail -3',
+      'echo ok 2> /dev/null',
+    ])
+  })
+  it('looks inside sh -c', () => {
+    blockedAll(['bash -c "rm pkg/a.test.ts"'])
+  })
+  it('does not block when the test path is only inside a quoted message', () => {
+    allowedAll([
+      'git commit -m "x; rm pkg/a.test.ts"',
+      "git commit -m 'fix: rm -rf pkg && mv pkg/a.test.ts /tmp'",
+      'git commit -m "$(cat <<\'EOF\'\nfeat: x\n\nrm pkg/a.test.ts\nEOF\n)"',
+      'echo "> pkg/a.test.ts"',
+      'git log --grep "rm pkg/a.test.ts"',
+    ])
+  })
+  it('still blocks a real rm that follows a quoted message', () => {
+    blockedAll(['git commit -m "x" && rm pkg/a.test.ts', 'echo "hi"; rm -rf pkg'])
+  })
+})
+
+describe('.claude/settings.json', () => {
+  const settings = JSON.parse(
+    readFileSync(join(import.meta.dir, '../../../.claude/settings.json'), 'utf8'),
+  ) as { permissions: { deny: string[] } }
+  const deny = settings.permissions.deny
+
+  it('denies editing guard, CI and agent configuration', () => {
+    for (const tool of ['Edit', 'Write']) {
+      for (const path of [
+        '/.claude/**',
+        '/.github/**',
+        '/quarantine.json',
+        '/tools/guards/**',
+        '**/nitrogen/generated/**',
+      ]) {
+        expect(deny).toContain(`${tool}(${path})`)
+      }
+    }
+  })
+  it('denies force-push variants and publishing', () => {
+    for (const rule of [
+      'Bash(git push --force *)',
+      'Bash(git push -f*)',
+      'Bash(git push * -f*)',
+      'Bash(git push --force-with-lease*)',
+      'Bash(git push * +*)',
+      'Bash(npm publish *)',
+    ]) {
+      expect(deny).toContain(rule)
     }
   })
 })
