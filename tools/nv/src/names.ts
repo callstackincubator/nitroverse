@@ -1,0 +1,55 @@
+export const NAME_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
+
+// Namespaces that clash with C++, Swift or Kotlin keywords and macros.
+const RESERVED = new Set(
+  (
+    'alignas alignof and as asm associatedtype auto bitand bitor bool break case catch char class compl ' +
+    'concept const consteval constexpr constinit continue decltype default defer deinit delete do double ' +
+    'else enum explicit export extension extern fallthrough false fileprivate float for friend fun func goto ' +
+    'guard if import in init inline inout int interface internal is let linux long mutable namespace new nil ' +
+    'noexcept not null nullptr object operator or package precedencegroup private protected protocol public ' +
+    'register repeat requires rethrows return self short signed sizeof static struct subscript super switch ' +
+    'template this throw throws true try typealias typedef typeid typename typeof union unix unsigned using ' +
+    'val var virtual void volatile when where while xor'
+  ).split(' '),
+)
+
+export type Names = {
+  /** kebab-case directory name, e.g. `secure-store` */
+  name: string
+  /** `SecureStore` */
+  pascal: string
+  /** lowercase without dashes, e.g. `securestore` (C++ / Kotlin namespace segment) */
+  flat: string
+  /** Apple module name and Android C++ library name, e.g. `NitroverseSecureStore` */
+  moduleId: string
+  /** `@nitroverse/secure-store` */
+  packageName: string
+}
+
+export function validateName(name: string): string | null {
+  if (!NAME_PATTERN.test(name)) {
+    return `invalid module name "${name}": use kebab-case matching ${NAME_PATTERN.source}`
+  }
+  const flat = name.replaceAll('-', '')
+  if (RESERVED.has(flat)) {
+    return `"${flat}" is a reserved word or macro in C++, Swift or Kotlin; choose another name`
+  }
+  return null
+}
+
+export function deriveNames(name: string): Names {
+  const error = validateName(name)
+  if (error) throw new Error(error)
+  const pascal = name
+    .split('-')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('')
+  return {
+    name,
+    pascal,
+    flat: name.replaceAll('-', ''),
+    moduleId: `Nitroverse${pascal}`,
+    packageName: `@nitroverse/${name}`,
+  }
+}

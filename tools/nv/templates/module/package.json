@@ -1,0 +1,42 @@
+{
+  "name": "@nitroverse/__NAME__",
+  "version": "0.0.0",
+  "files": [
+    "src",
+    "ios",
+    "android",
+    "nitrogen",
+    "nitro.json",
+    "Package.swift",
+    "README.md"
+  ],
+  "type": "module",
+  "imports": {
+    "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "specs": "bun run --bun nitrogen",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "nitro-core": "catalog:",
+    "nitrogen": "catalog:"
+  },
+  "peerDependencies": {
+    "nitro-core": ">=1.0.0-0"
+  },
+  "nitroverse": {
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "status": "experimental",
+    "kind": "__KIND__",
+    "expoEquivalent": null,
+    "nativeConfig": {}
+  }
+}
