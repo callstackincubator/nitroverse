@@ -29,6 +29,25 @@ export type Names = {
   packageName: string
 }
 
+/**
+ * Key under which module names collide: the flat, lowercased namespace segment. `zz-review`,
+ * `zzreview` and `zz-re-view` all map to `zzreview` (same C++ / Kotlin namespace, and module ids
+ * that differ only in case on case-insensitive file systems).
+ */
+export function namespaceKey(name: string): string {
+  return name.replaceAll('-', '').toLowerCase()
+}
+
+/**
+ * The PascalCase stem of a view module's classes. A view module appends `View` itself, so a
+ * trailing `View` of the name is dropped (`map-view` gives `Map` and `MapView`, not `MapViewView`).
+ * A name that is only `view` keeps its stem.
+ */
+export function viewStem(pascal: string): string {
+  const stem = pascal.replace(/View$/, '')
+  return stem === '' ? pascal : stem
+}
+
 export function validateName(name: string): string | null {
   if (!NAME_PATTERN.test(name)) {
     return `invalid module name "${name}": use kebab-case matching ${NAME_PATTERN.source}`

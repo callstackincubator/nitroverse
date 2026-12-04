@@ -8,7 +8,7 @@ import {
   readHostPackageJson,
   readPackageJson,
 } from '../modules'
-import { deriveNames } from '../names'
+import { namespaceKey } from '../names'
 import { BOILERPLATE_FILES, BOILERPLATE_PACKAGE_FIELDS, renderModule } from '../template'
 import { format, readJson, unifiedDiff, UsageError, type Problem } from '../util'
 import { catalogIsCurrent, CATALOG_PATH } from './catalog'
@@ -166,22 +166,24 @@ export async function runChecks(root: string, only: string[]): Promise<CheckRepo
   const targets = only.length ? only : all
   const modules = targets.map((name) => ({ name, problems: checkModule(root, name) }))
 
-  // Cross-module uniqueness of native identifiers.
-  const seen = new Map<string, string>()
+  // Cross-module uniqueness on the flat, lowercased namespace (zz-review vs zzreview collide).
+  const byNamespace = new Map<string, string[]>()
   for (const name of all) {
     if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(name)) continue
-    const id = deriveNames(name).moduleId
-    const other = seen.get(id)
-    if (other && targets.includes(name)) {
+    const key = namespaceKey(name)
+    byNamespace.set(key, [...(byNamespace.get(key) ?? []), name])
+  }
+  for (const [key, names] of byNamespace) {
+    if (names.length < 2) continue
+    for (const name of names) {
       modules
-        .find((m) => m.name === name)!
-        .problems.push({
-          code: 'duplicate-module-id',
+        .find((m) => m.name === name)
+        ?.problems.push({
+          code: 'namespace-collision',
           file: 'nitro.json',
-          message: `native module id ${id} is also used by ${other}`,
+          message: `native namespace "${key}" is shared by ${names.join(', ')}; module names must be unique once dashes are removed and case is ignored`,
         })
     }
-    seen.set(id, name)
   }
 
   const repo: Problem[] = []

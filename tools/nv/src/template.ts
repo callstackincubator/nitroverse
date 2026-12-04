@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Kind } from './manifest'
-import { deriveNames, type Names } from './names'
+import { deriveNames, viewStem, type Names } from './names'
 import { listFiles } from './util'
 
 export const TEMPLATE_DIR = resolve(import.meta.dir, '../templates/module')
@@ -21,7 +21,7 @@ export const BOILERPLATE_PACKAGE_FIELDS = [
 function substitute(text: string, names: Names, kind: Kind): string {
   return text
     .replaceAll('__NAME__', names.name)
-    .replaceAll('__PASCAL__', names.pascal)
+    .replaceAll('__PASCAL__', kind === 'view' ? viewStem(names.pascal) : names.pascal)
     .replaceAll('__FLAT__', names.flat)
     .replaceAll('__MODULE_ID__', names.moduleId)
     .replaceAll('__KIND__', kind)
