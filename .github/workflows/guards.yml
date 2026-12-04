@@ -8,9 +8,10 @@
 # workflow can still change what runs. The backstops are (1) the protected-file rule, which
 # requires the `test-integrity:approved` label for changes to quarantine.json, tools/guards/**,
 # this workflow, .github/actions/**, .github/CODEOWNERS and .claude/**, and (2) CODEOWNERS review
-# of /.github/ by @V3RON. The label only counts when applied after the latest push: on
-# `synchronize` events labels are ignored, so the reviewer must re-apply it after each push.
-# The workflow re-runs when labels change.
+# of /.github/ by @V3RON. The approval only counts on the `labeled` event that applied the
+# `test-integrity:approved` label: every other event (opened, reopened, synchronize, unlabeled,
+# or another label being applied) gives no approval, so the reviewer re-applies the label after
+# each push. The workflow re-runs when labels change.
 name: Guards
 
 on:
@@ -56,6 +57,8 @@ jobs:
 
   generated-files:
     name: guard/generated-files
+    # Label changes cannot affect generated files; skip the expensive install and regeneration.
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     env:

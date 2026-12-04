@@ -49,8 +49,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Tool tests
-        run: bun test tools
+      # Tool tests (tools/*/test) and module unit tests (packages/<name>/test/*.test.ts).
+      - name: Tool and module tests
+        run: bun test tools packages
 
       - name: Repo invariants
         run: bun nv check
@@ -83,6 +84,10 @@ jobs:
           xcode-select -p
           swift --version
 
+      # The cache key includes the exact Xcode build so a toolchain update never reuses stale output.
+      - id: xcode
+        run: echo "hash=$(xcodebuild -version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - id: fingerprint
         run: echo "hash=$(bun tools/guards/native-fingerprint.ts --platform ios)" >> "$GITHUB_OUTPUT"
 
@@ -96,9 +101,9 @@ jobs:
           path: |
             apps/host/.nitro/build
             ~/Library/Caches/org.swift.swiftpm
-          key: ios-${{ runner.os }}-xcode27-${{ steps.fingerprint.outputs.hash }}
+          key: ios-${{ runner.os }}-xcode-${{ steps.xcode.outputs.hash }}-${{ steps.fingerprint.outputs.hash }}
           restore-keys: |
-            ios-${{ runner.os }}-xcode27-
+            ios-${{ runner.os }}-xcode-${{ steps.xcode.outputs.hash }}-
 
       - name: Build Debug simulator app
         run: bun run --cwd apps/host ios --build-only
@@ -112,8 +117,6 @@ jobs:
       CXX: clang++
       CMAKE_BUILD_PARALLEL_LEVEL: 4
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      CMAKE_C_COMPILER_LAUNCHER: sccache
-      CMAKE_CXX_COMPILER_LAUNCHER: sccache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,5 +202,9 @@ jobs:
         with:
           version: v0.20.1
 
+      # sccache is only on PATH after the setup step above, so the launchers are set here.
       - name: Build Debug APK
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
         run: bun run --cwd apps/host android --build-only
