@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'bun:test'
-import { parseArgs, renderSummary, STEPS, tail, type Report } from '../verify.ts'
+import {
+  outputExcerpt,
+  parseArgs,
+  runStep,
+  renderSummary,
+  STEPS,
+  tail,
+  type Report,
+} from '../verify.ts'
 
 describe('verify helpers', () => {
   it('parses flags', () => {
@@ -14,6 +22,20 @@ describe('verify helpers', () => {
     const text = Array.from({ length: 100 }, (_, i) => `l${i}`).join('\n')
     expect(tail(text).split('\n')).toHaveLength(40)
     expect(tail(text).endsWith('l99')).toBe(true)
+  })
+  it('puts the command line before the tail of the output', () => {
+    const text = Array.from({ length: 100 }, (_, i) => `l${i}`).join('\n')
+    const lines = outputExcerpt('bun run lint', text).split('\n')
+    expect(lines[0]).toBe('$ bun run lint')
+    expect(lines).toHaveLength(41)
+    expect(lines.at(-1)).toBe('l99')
+  })
+  it('keeps stdout and stderr lines in order and starts the excerpt with the command', async () => {
+    const script = 'echo out1; sleep 0.1; echo err1 >&2; sleep 0.1; echo out2; exit 3'
+    const result = await runStep({ name: 'x', argv: ['sh', '-c', script] }, process.cwd())
+    expect(result.status).toBe('fail')
+    expect(result.exitCode).toBe(3)
+    expect(result.outputTail.split('\n')).toEqual([`$ sh -c ${script}`, 'out1', 'err1', 'out2'])
   })
   it('marks nv-test as skipped for M2', () => {
     expect(STEPS.find((s) => s.name === 'nv-test')?.skip).toBe('M2')

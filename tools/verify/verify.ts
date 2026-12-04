@@ -40,6 +40,7 @@ export const STEPS: StepDef[] = [
   { name: 'nv-check', argv: ['bun', 'nv', 'check'] },
   { name: 'codegen', argv: ['bun', 'nv', 'codegen', '--check'] },
   { name: 'catalog', argv: ['bun', 'nv', 'catalog', '--check'] },
+  { name: 'template-smoke', argv: ['bun', 'tools/nv/scripts/template-smoke.ts'] },
   { name: 'nv-test', argv: ['bun', 'nv', 'test', '--changed'], skip: 'M2' },
 ]
 
@@ -50,6 +51,11 @@ export function tail(text: string, lines = 40): string {
     .trimEnd()
     .split('\n')
   return all.slice(-lines).join('\n')
+}
+
+/** Failure excerpt: the command line first, then the last lines of the interleaved output. */
+export function outputExcerpt(command: string, output: string): string {
+  return `$ ${command}\n${tail(output)}`
 }
 
 export function parseArgs(argv: string[]): { only: string[] | null; json: boolean } {
@@ -92,7 +98,7 @@ async function sh(argv: string[], cwd: string): Promise<string | null> {
   }
 }
 
-async function runStep(def: StepDef, cwd: string): Promise<StepResult> {
+export async function runStep(def: StepDef, cwd: string): Promise<StepResult> {
   const command = def.argv.join(' ')
   if (def.skip) {
     return {
@@ -115,12 +121,15 @@ async function runStep(def: StepDef, cwd: string): Promise<StepResult> {
       stderr: 'pipe',
       env: { ...process.env, FORCE_COLOR: '0' },
     })
-    const [out, err] = await Promise.all([
-      new Response(p.stdout).text(),
-      new Response(p.stderr).text(),
-    ])
+    // stdout and stderr share one buffer so lines keep their relative order.
+    const chunks: string[] = []
+    const pump = async (stream: ReadableStream<Uint8Array>) => {
+      const decoder = new TextDecoder()
+      for await (const chunk of stream) chunks.push(decoder.decode(chunk, { stream: true }))
+    }
+    await Promise.all([pump(p.stdout), pump(p.stderr)])
     exitCode = await p.exited
-    output = out + (err ? `\n${err}` : '')
+    output = chunks.join('')
   } catch (e) {
     exitCode = 127
     output = String(e)
@@ -131,7 +140,7 @@ async function runStep(def: StepDef, cwd: string): Promise<StepResult> {
     status: exitCode === 0 ? 'pass' : 'fail',
     exitCode,
     durationMs: Math.round(performance.now() - start),
-    outputTail: tail(output),
+    outputTail: outputExcerpt(command, output),
   }
 }
 
