@@ -473,7 +473,7 @@ describe('parseUnifiedDiff', () => {
 
 describe('comments', () => {
   test('stripComments removes line and block comments but keeps strings', () => {
-    expect(stripComments("a // b\nc")).toBe('a \nc')
+    expect(stripComments('a // b\nc')).toBe('a \nc')
     expect(stripComments('a /* b */ c').replace(/\s+/g, ' ')).toBe('a c')
     expect(stripComments("const u = 'http://x.test' // tail")).toBe("const u = 'http://x.test' ")
     expect(stripComments('const t = `a // b`')).toBe('const t = `a // b`')
@@ -482,7 +482,7 @@ describe('comments', () => {
   test('commented-out tests no longer count as test cases or markers', () => {
     expect(countTestCases("it('a', f)\n// it('b', f)\n/* test('c', f) */")).toBe(1)
     expect(countTestCases("/*\nit('a', f)\nit('b', f)\n*/\nit('c', f)")).toBe(1)
-    expect(countSkipMarkers(`// it${SKIP}'a', f)\n/* xit('b', f) */`)).toBe(0)
+    expect(countSkipMarkers(`// it${SKIP}'a', f)\n/* ${XIT}'b', f) */`)).toBe(0)
     expect(countTestCases("const u = 'http://x'; it('a', f)")).toBe(1)
   })
 
@@ -517,6 +517,11 @@ describe('comments', () => {
       parseUnifiedDiff(diffFor('a.test.ts', [], ["/* test.each([1])('a', f) */"])),
     )
     expect(inline).toHaveLength(1)
+  })
+
+  test('a glob or path with a slash-star inside a string is not a block comment', () => {
+    const lines = ["const glob = 'src/*'", "it('a', f)", "const other = '**/x/*.ts'"]
+    expect(checkCommentedTests(parseUnifiedDiff(diffFor('a.test.ts', [], lines)))).toEqual([])
   })
 
   test('ignores URLs, prose comments and non-test files', () => {

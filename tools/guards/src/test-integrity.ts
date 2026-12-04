@@ -1,5 +1,10 @@
 import type { Finding } from './annotate.ts'
-import { countTestCases, hasSkipMarker, isTestFile as isCodeTestFile } from './test-patterns.ts'
+import {
+  countTestCases,
+  findComments,
+  hasSkipMarker,
+  isTestFile as isCodeTestFile,
+} from './test-patterns.ts'
 
 /** Label a CODEOWNER (@V3RON) applies to approve edits to protected guard files. */
 export const APPROVAL_LABEL = 'test-integrity:approved'
@@ -260,10 +265,11 @@ export function checkCommentedTests(diffs: FileDiff[]): Finding[] {
         if (LINE_COMMENTED_TEST.test(added.text)) report(added.line, added.text)
       }
       const joined = hunk.added.map((a) => a.text).join('\n')
-      for (const m of joined.matchAll(/\/\*[\s\S]*?(?:\*\/|$)/g)) {
-        if (!BLOCK_COMMENTED_TEST.test(m[0].slice(m[0].startsWith('/**') ? 3 : 2))) continue
-        const before = joined.slice(0, m.index).split('\n').length - 1
-        const first = hunk.added[before]
+      for (const [start, end] of findComments(joined)) {
+        if (joined[start + 1] !== '*') continue
+        const body = joined.slice(start + 2, end).replace(/^\*+/, '')
+        if (!BLOCK_COMMENTED_TEST.test(body)) continue
+        const first = hunk.added[joined.slice(0, start).split('\n').length - 1]
         if (first) report(first.line, first.text)
       }
     }

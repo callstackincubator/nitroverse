@@ -18,40 +18,54 @@ const CASE_SOURCE =
   '(^|[^\\w.$])(it|test)(\\.(each|concurrent|serial|failing|skip|only|todo|skipIf|onlyIf|todoIf|if)' +
   '(\\((?:[^()]|\\([^()]*\\))*\\))?)*\\s*\\('
 
-/**
- * Removes `//` and block comments so commented-out tests do not count as tests (or as skip
- * markers). String and template literals are left alone, so `'http://x'` survives. Quoted
- * strings end at a newline, which keeps a stray quote in a regex literal from swallowing the file.
- */
-export function stripComments(text: string): string {
-  let out = ''
+/** Comment ranges `[start, end)` of `text`; string and template literals are skipped over. */
+export function findComments(text: string): [number, number][] {
+  const ranges: [number, number][] = []
   let i = 0
   while (i < text.length) {
     const ch = text[i]!
     const next = text[i + 1]
     if (ch === '/' && next === '/') {
-      while (i < text.length && text[i] !== '\n') i++
+      const end = text.indexOf('\n', i)
+      const stop = end === -1 ? text.length : end
+      ranges.push([i, stop])
+      i = stop
     } else if (ch === '/' && next === '*') {
       const end = text.indexOf('*/', i + 2)
       const stop = end === -1 ? text.length : end + 2
-      // Keep newlines so line structure is preserved.
-      out += text.slice(i, stop).replace(/[^\n]/g, '')
-      out += ' '
+      ranges.push([i, stop])
       i = stop
     } else if (ch === '"' || ch === "'" || ch === '`') {
+      // Quoted strings end at a newline, which keeps a stray quote in a regex literal from
+      // swallowing the rest of the file.
       let j = i + 1
       while (j < text.length && text[j] !== ch && (ch === '`' || text[j] !== '\n')) {
         if (text[j] === '\\') j++
         j++
       }
-      out += text.slice(i, j + 1)
       i = j + 1
     } else {
-      out += ch
       i++
     }
   }
-  return out
+  return ranges
+}
+
+/**
+ * Removes `//` and block comments so commented-out tests do not count as tests (or as skip
+ * markers). String and template literals are left alone, so `'http://x'` survives.
+ */
+export function stripComments(text: string): string {
+  let out = ''
+  let last = 0
+  for (const [start, end] of findComments(text)) {
+    out += text.slice(last, start)
+    // Keep newlines so line structure is preserved; a block comment acts as whitespace.
+    out += text.slice(start, end).replace(/[^\n]/g, '') || ''
+    if (text[start + 1] === '*') out += ' '
+    last = end
+  }
+  return out + text.slice(last)
 }
 
 export function isTestFile(path: string): boolean {
