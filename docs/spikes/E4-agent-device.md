@@ -1,6 +1,6 @@
 # E4 - agent-device against a NitroUI app (layer C viability)
 
-Status: spike complete. Not committed. Full raw log: `~/.cache/nitroverse-spikes/e4/LOG.md` (screenshots, `.ad` flows, dev-server and emulator logs alongside).
+Status: spike complete. Full raw log: `~/.cache/nitroverse-spikes/e4/LOG.md` (screenshots, `.ad` flows, dev-server and emulator logs alongside).
 
 ## Question
 
@@ -39,7 +39,9 @@ Side effect: this ran the dev server inside `e1/App` (it may have touched caches
 
 Finding on the pre-server state: iOS `snapshot -i` of the Dev Servers launcher (native UIKit) worked too, but took 75.16s on first call (cold XCUITest runner start; "surface was still changing" warning). Later iOS snapshots took 0.3-1.2s.
 
-## Commands run (exact, abridged; every command with output is in LOG.md)
+## Commands run (abridged)
+
+Logged in `LOG.md`: every `agent-device` command, the `simctl launch`/screenshot commands, the Android `adb install`/`reverse`/`am start` line, `npm view agent-device version`, and the final cleanup command. NOT in `LOG.md` (set-up steps run outside the logging wrapper; their results are only evidenced indirectly by `emulator.log` / `devserver.log` and later logged steps): `xcrun simctl create`/`boot`/`install`, `avdmanager create avd`, the `emulator -avd ...` start, the dev-server start, and the `pkill -f "tail -f /dev/null"` cleanup. The command lines below for those are as I remember issuing them, not copied from the log.
 
 iOS (`U` = UDID, session `e4ios`):
 ```
@@ -132,8 +134,8 @@ Same as iOS but selectors `'role="group" label="Home"'` / `'role="group" label="
 
 ## Failures hit (verbatim where relevant)
 
-1. Replay in `.ad` with a session name from an interactive session: `No active session "e4ios"` - `replay` runs in its own daemon; sessions are not shared. Flow files must `open` the app themselves.
-2. Replay while another session held the device: `ios device ... is owned by session "e4ios" ...` - must `close` the interactive session first.
+1. `replay flow-ios.ad --session e4ios` (reusing the interactive session's name): `No active session "e4ios"`. The error text itself says a replay runs against a daemon that holds its own sessions (the log shows a separate `agent-device-replay-daemon-*` temp dir). Cause NOT established: failure 2 below shows the replay run did see that `e4ios` owned the device, so "sessions are not shared" is at best a partial explanation. Treat as unexplained; what worked was giving the replay its own session name (`e4flow`) with the flow file doing its own `open`.
+2. Replay (own session `e4flow`) while the interactive session `e4ios` was still open: `ios device ... is owned by session "e4ios" ...` - had to `close` the interactive session first.
 3. `.ad` `open` cannot take `--launch-args`: `open accepts at most two arguments: <app|url> [url]` (tried `--launch-args=...` and spaced form). `open --launch-args` works at the CLI, just not in a script (help says scripts only carry "recorded" flags). Consequence: a flow cannot pass `-NitroUIDevServerURL` / the Android extra; the app must already be launched against the dev server (my flows use `open com.example.app` with no relaunch). I did not try the CLI `open --launch-args` form on the live device (NOT verified), nor a release/embedded-bundle build (NOT verified).
 4. First `open --relaunch` on iOS without dev-server args landed in the Dev Servers launcher; 75s first snapshot there.
 
@@ -156,11 +158,11 @@ So the successes above rely purely on the platform's default accessibility of th
 ## Consequences for the plan
 
 - Layer C is viable now for smoke-level flows ("launch app, navigate tabs, assert text visible, tap a labeled thing") on both platforms, using visible text. Roughly 0.3-1.8s per step after warm-up; the iOS runner has a one-off cold start (observed 75s on the first snapshot, 9s on open).
-- Text selectors are the workaround today, and they are fragile: (a) tied to copy/i18n (the subtitle string contains "E2 js change 2" here); (b) duplicates are ambiguous - Android matched both the tab group and its text (`AMBIGUOUS_MATCH`), needing `role="group"` qualifiers that differ from iOS (`button`), so flows are not portable between platforms without per-platform selectors or separate flow files; (c) plain `Text` inside a gesture-recognizer container is exposed as text (iOS) or a nameless-ish group (Android, label collapsed), so we cannot target "the button" semantically, only its text; (d) elements without text (icons, images, unlabeled groups) are unaddressable except by coordinates/refs; iOS icons surface as SF symbol names, Android icons as unlabeled.
+- Text selectors are the workaround today, and they are fragile: (a) tied to copy/i18n (the subtitle string contains "E2 js change 2" here); (b) duplicates are ambiguous - Android matched both the tab group and its text (`AMBIGUOUS_MATCH`), needing `role="group"` qualifiers on Android where iOS flows used the bare `label="..."` selector (the iOS snapshot shows these as `[button]`, but no `role="button"` selector was used or tested), so flows are not portable between platforms without per-platform selectors or separate flow files; (c) plain `Text` inside a gesture-recognizer container is exposed as text (iOS) or a nameless-ish group (Android, label collapsed), so we cannot target "the button" semantically, only its text; (d) elements without text (icons, images, unlabeled groups) are unaddressable except by coordinates/refs; iOS icons surface as SF symbol names, Android icons as unlabeled.
 - Accessibility identifiers / labels upstream: recommended (NOT required to start). A `testID`/`accessibilityIdentifier`+`accessibilityLabel`+role prop on `View`/`Text`/`LiquidGlassView` (iOS `accessibilityIdentifier`; Android `contentDescription`/resource-id via `viewIdentifier`/tag) would make selectors `id="..."` stable and portable, remove the Android duplicate-match issue, and make non-text elements testable. Until then, keep layer C to a small number of text-based smoke flows owned by the example/starter app.
 - Practical issues for the harness: replay needs the app to be pre-launched against the dev server (launch args cannot be given in `.ad` `open`) or a release/embedded-bundle build (NOT tried); close any interactive session before `replay`; `press` on actions that leave the app (Linking.openURL) need `appstate`/`wait` verification, not the settle diff alone; use fixed ports via `NITRO_DEV_SERVER_URL` to avoid clashes.
 - Not verified: agent-device 0.21.46; `.ad` flows via `agent-device test`; scrolling/typing; dark mode; a release build; Android `snapshot -i` for text inside non-clickable containers beyond the starter screens; behavior with the NitroUI `TextInput`.
 
 ## Cleanup
 
-Own iOS sim `EF5D1692-3596-4469-8D5D-45432E35ACB7` shut down and deleted; Android emulator `emulator-5560` killed with `adb -s ... emu kill` and AVD `nitroverse-spike-e4` deleted (avdmanager: "deleted"); dev server on port 8091 stopped (no listener, no `nitro-ui start` process); agent-device sessions e4ios/e4and closed, flow sessions ended by their own `close`. The shared agent-device daemon was left running. Cleanup used a `pkill -f "tail -f /dev/null"` to stop the stdin keep-alive for the dev server (broad pattern; no other process was knowingly targeted).
+Housekeeping on shared state: the very first `agent-device open` printed `Replaced unreachable daemon (pid 6599, v0.21.41) in /Users/szymon.chmal/.agent-device.` (LOG.md line 6), i.e. it replaced the daemon in the shared `~/.agent-device`, which may have dropped another agent's sessions held by that daemon (effect not observed). The later `agent-device session list` attempt failed with INVALID_ARGS (needs a session name). Own iOS sim `EF5D1692-3596-4469-8D5D-45432E35ACB7` shut down and deleted; Android emulator `emulator-5560` killed with `adb -s ... emu kill` and AVD `nitroverse-spike-e4` deleted (avdmanager: "deleted"); dev server on port 8091 stopped (no listener, no `nitro-ui start` process); agent-device sessions e4ios/e4and closed, flow sessions ended by their own `close`. The shared agent-device daemon was left running. Cleanup used a `pkill -f "tail -f /dev/null"` to stop the stdin keep-alive for the dev server (broad pattern; no other process was knowingly targeted).
