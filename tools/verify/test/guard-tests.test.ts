@@ -217,6 +217,11 @@ describe('Bash (filesystem aware)', () => {
       'cd pkg && rm -rf ../pkg',
     ])
   })
+  it('allows recursive rm of scratch directories outside the repo', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'guard-outside-'))
+    writeFileSync(join(outside, 'z.test.ts'), "it('z', f)\n")
+    allowedAll([`rm -rf ${outside}`])
+  })
   it('allows recursive rm of directories without tests', () => {
     allowedAll(['rm -rf other', 'rm -rf pkg/src', 'rm -rf node_modules', 'rm -rf pkg/src/x.ts'])
   })

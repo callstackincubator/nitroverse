@@ -297,7 +297,11 @@ function checkSegment(tokens: Token[], ctx: Required<BashContext>): Verdict {
               resolve(cwd, p),
             )
           : [abs(victim)]
-        hit = targets.some((p) => (isDirectory(p) ? testFilesIn(p).length > 0 : isTestFile(p)))
+        // Directories outside the repository (temp copies, scratch dirs) hold nobody's tests.
+        const inRepo = (p: string) => (p + '/').startsWith(ctx.root + '/')
+        hit = targets.some(
+          (p) => inRepo(p) && (isDirectory(p) ? testFilesIn(p).length > 0 : isTestFile(p)),
+        )
       }
       if (hit) {
         return block(
