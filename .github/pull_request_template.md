@@ -10,11 +10,9 @@ Closes #
 
 ## How verified
 
-<!-- Run `bun run verify`, then paste the contents of `.verify/summary.md` below (replace the placeholder). Do not hand-write it. -->
+<!-- Run `bun run verify`, then paste the contents of `.verify/summary.md` below (it is a markdown table, paste it as is, not in a code block). Do not hand-write it. -->
 
-```
-<paste .verify/summary.md here>
-```
+(paste the `.verify/summary.md` table here)
 
 ## Device evidence
 
