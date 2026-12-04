@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { manifestSchema, type Manifest } from './manifest'
+import { viewComponentName } from './names'
 import { format, readJson } from './util'
 
 /** Directories below packages/ that contain a nitro.json (non-module packages are skipped). */
@@ -101,4 +102,18 @@ export async function addHostDependency(root: string, name: string): Promise<boo
   const text = await format(root, HOST_PACKAGE_JSON, JSON.stringify(host, null, 2) + '\n')
   writeFileSync(join(root, HOST_PACKAGE_JSON), text)
   return true
+}
+
+/** Module name -> exported view component name, for the view modules of the repo (invalid manifests are skipped). */
+export function viewComponentNames(root: string): Map<string, string> {
+  const result = new Map<string, string>()
+  for (const name of listModuleNames(root)) {
+    try {
+      const parsed = manifestSchema.safeParse(readPackageJson(root, name).nitroverse)
+      if (parsed.success && parsed.data.kind === 'view') result.set(name, viewComponentName(name))
+    } catch {
+      // unreadable package.json is reported by `nv check`
+    }
+  }
+  return result
 }

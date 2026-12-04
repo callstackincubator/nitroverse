@@ -5,6 +5,7 @@
     "src",
     "ios",
     "android",
+    "cpp",
     "nitrogen",
     "nitro.json",
     "Package.swift",

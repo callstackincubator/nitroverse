@@ -99,7 +99,7 @@ describe('view template', () => {
   test('ships a ready-to-use registered component', () => {
     const files = renderModule('secure-store', 'view')
     const component = files.get('src/SecureStoreView.ts')!
-    expect(component).toContain("registerView('SecureStoreView'")
+    expect(component).toContain("registerView('NitroverseSecureStoreView'")
     expect(component).toContain('...viewPropsSetters')
     expect(component).toContain("declare module 'nitro-ui-renderer'")
     expect(component).toContain('interface ViewDefinitionMap')

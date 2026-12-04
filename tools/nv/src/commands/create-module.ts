@@ -1,8 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Kind } from '../manifest'
-import { addHostDependency, HOST_PACKAGE_JSON, listModuleNames } from '../modules'
-import { namespaceKey, validateName } from '../names'
+import {
+  addHostDependency,
+  HOST_PACKAGE_JSON,
+  listModuleNames,
+  viewComponentNames,
+} from '../modules'
+import { namespaceKey, validateName, validateViewName, viewComponentName } from '../names'
 import { renderModule } from '../template'
 import { run, UsageError } from '../util'
 import { catalogCommand, CATALOG_PATH } from './catalog'
@@ -22,6 +27,19 @@ export async function createModuleCommand(
       throw new UsageError(
         `native namespace "${namespaceKey(name)}" is already used by ${other} (names are compared without dashes and case)`,
       )
+    }
+  }
+
+  if (opts.kind === 'view') {
+    const viewError = validateViewName(name)
+    if (viewError) throw new UsageError(viewError)
+    const component = viewComponentName(name)
+    for (const [other, otherComponent] of viewComponentNames(root)) {
+      if (otherComponent === component) {
+        throw new UsageError(
+          `view component ${component} is already exported by ${other}; choose another name`,
+        )
+      }
     }
   }
 

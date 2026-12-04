@@ -12,7 +12,7 @@ const RESERVED = new Set(
     'template this throw throws true try typealias typedef typeid typename typeof union unix unsigned using ' +
     'val var virtual void volatile when where while xor ' +
     // Identifiers that collide with C++ namespaces, the Nitro / NitroUI stack or platform frameworks.
-    'std margelo nitro nitroverse facebook jni swift react hermes android ios objc foundation kotlin java'
+    'sdk cli host nv std margelo nitro nitroverse facebook jni swift react hermes android ios objc foundation kotlin java'
   ).split(' '),
 )
 
@@ -46,6 +46,36 @@ export function namespaceKey(name: string): string {
 export function viewStem(pascal: string): string {
   const stem = pascal.replace(/View$/, '')
   return stem === '' ? pascal : stem
+}
+
+/** Components exported by the renderer; a module view component must not shadow them. */
+export const RENDERER_BUILTIN_VIEWS = [
+  'View',
+  'MaskedView',
+  'Text',
+  'ScrollView',
+  'ScrollViewContent',
+  'Image',
+  'TextInput',
+  'ListView',
+]
+
+/** Name of the React component a view module exports (`map` and `map-view` both give `MapView`). */
+export function viewComponentName(name: string): string {
+  const pascal = name
+    .split('-')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('')
+  return `${viewStem(pascal)}View`
+}
+
+/** Problem with a view module's exported component name, or `null`. */
+export function validateViewName(name: string): string | null {
+  const component = viewComponentName(name)
+  if (RENDERER_BUILTIN_VIEWS.includes(component)) {
+    return `"${name}" would export a component named ${component}, which clashes with a built-in nitro-ui-renderer view; choose another name`
+  }
+  return null
 }
 
 export function validateName(name: string): string | null {

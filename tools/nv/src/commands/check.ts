@@ -5,10 +5,11 @@ import {
   HOST_PACKAGE_JSON,
   listModuleNames,
   listStrayPackageDirs,
+  viewComponentNames,
   readHostPackageJson,
   readPackageJson,
 } from '../modules'
-import { namespaceKey } from '../names'
+import { namespaceKey, validateViewName } from '../names'
 import { BOILERPLATE_FILES, BOILERPLATE_PACKAGE_FIELDS, renderModule } from '../template'
 import { format, readJson, unifiedDiff, UsageError, type Problem } from '../util'
 import { catalogIsCurrent, CATALOG_PATH } from './catalog'
@@ -123,6 +124,11 @@ export function checkModule(root: string, name: string): Problem[] {
     add('macos-platform', 'Package.swift', 'Package.swift must not declare .macOS (iOS only)')
   }
 
+  if (kind === 'view') {
+    const viewError = validateViewName(name)
+    if (viewError) add('view-name-reserved', 'package.json', viewError)
+  }
+
   if (kind && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(name)) {
     problems.push(...boilerplateDrift(dir, name, kind))
   }
@@ -182,6 +188,24 @@ export async function runChecks(root: string, only: string[]): Promise<CheckRepo
           code: 'namespace-collision',
           file: 'nitro.json',
           message: `native namespace "${key}" is shared by ${names.join(', ')}; module names must be unique once dashes are removed and case is ignored`,
+        })
+    }
+  }
+
+  // View components share one import namespace in the host: two modules must not export the same one.
+  const byComponent = new Map<string, string[]>()
+  for (const [name, component] of viewComponentNames(root)) {
+    byComponent.set(component, [...(byComponent.get(component) ?? []), name])
+  }
+  for (const [component, names] of byComponent) {
+    if (names.length < 2) continue
+    for (const name of names) {
+      modules
+        .find((m) => m.name === name)
+        ?.problems.push({
+          code: 'view-name-collision',
+          file: 'package.json',
+          message: `view component ${component} is exported by ${names.join(', ')}; view names must be unique`,
         })
     }
   }

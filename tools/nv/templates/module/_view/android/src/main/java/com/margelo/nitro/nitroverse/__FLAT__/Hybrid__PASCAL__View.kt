@@ -10,7 +10,12 @@ class Hybrid__PASCAL__View
 private constructor(
   override val nativeState: ViewState,
 ) : Hybrid__PASCAL__ViewSpec(), NativeView, ViewOperations by nativeState {
+  // A disabled view stops gesture recognition on it, like isUserInteractionEnabled on iOS.
   override var enabled: Boolean = true
+    set(value) {
+      field = value
+      nativeState.view.isEnabled = value
+    }
 
   init {
     nativeState.bind(this)
