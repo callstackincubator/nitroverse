@@ -26,17 +26,6 @@
         "typescript": "catalog:",
       },
     },
-    "packages/dummy": {
-      "name": "@nitroverse/dummy",
-      "version": "0.0.0",
-      "devDependencies": {
-        "nitro-core": "catalog:",
-        "nitrogen": "catalog:",
-      },
-      "peerDependencies": {
-        "nitro-core": ">=1.0.0-0",
-      },
-    },
     "tools/nv": {
       "name": "@nitroverse/nv",
       "version": "0.0.0",
@@ -67,8 +56,6 @@
   },
   "packages": {
     "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.0", "", {}, "sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw=="],
-
-    "@nitroverse/dummy": ["@nitroverse/dummy@workspace:packages/dummy"],
 
     "@nitroverse/host": ["@nitroverse/host@workspace:apps/host"],
 
