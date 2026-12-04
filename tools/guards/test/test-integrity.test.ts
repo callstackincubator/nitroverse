@@ -5,12 +5,15 @@ import {
   checkRaisedTimeouts,
   checkRemovedTests,
   checkSkippedTests,
+  checkTestCaseCounts,
+  PROTECTED_PATTERNS,
   extractTimeouts,
   isTestFile,
   parseNameStatus,
   parseUnifiedDiff,
 } from '../src/test-integrity.ts'
 import { formatAnnotation } from '../src/annotate.ts'
+import { countSkipMarkers, countTestCases } from '../src/test-patterns.ts'
 
 // Marker strings are assembled at runtime so this file never contains the literal patterns.
 const SKIP = ['.sk', 'ip('].join('')
@@ -18,6 +21,12 @@ const ONLY = ['.on', 'ly('].join('')
 const XIT = ['x', 'it('].join('')
 const FIT = ['f', 'it('].join('')
 const TODO = ['test.to', 'do'].join('')
+const SKIP_IF = ['.skip', 'If('].join('')
+const ONLY_IF = ['.only', 'If('].join('')
+const TODO_IF = ['.todo', 'If('].join('')
+const IF = ['.i', 'f('].join('')
+// Timeout fixtures are assembled so this file never contains a literal long timeout either.
+const ms = (key: string, value: number) => `${key}${value}`
 
 function diffFor(path: string, removed: string[], added: string[], start = 10): string {
   return [
@@ -102,15 +111,23 @@ describe('skipped tests', () => {
 describe('timeouts', () => {
   test('extracts keyed values with units', () => {
     expect(extractTimeouts('  testTimeout: 5_000,')).toEqual([{ key: 'testtimeout', ms: 5000 }])
-    expect(extractTimeouts('jest.setTimeout(30000)')).toEqual([{ key: 'settimeout', ms: 30000 }])
-    expect(extractTimeouts('bun test --test-timeout 10s')).toEqual([
+    expect(extractTimeouts(ms('jest.setTimeout(', 30000) + ')')).toEqual([
+      { key: 'settimeout', ms: 30000 },
+    ])
+    expect(extractTimeouts(ms('bun test --test-timeout 1', 0) + 's')).toEqual([
       { key: 'test-timeout', ms: 10000 },
     ])
-    expect(extractTimeouts('--test-timeout=2m')).toEqual([{ key: 'test-timeout', ms: 120000 }])
+    expect(extractTimeouts(ms('--test-timeout=', 2) + 'm')).toEqual([
+      { key: 'test-timeout', ms: 120000 },
+    ])
   })
 
   test('flags a raised timeout matched by key', () => {
-    const diff = diffFor('apps/host/x.harness.ts', ['  timeout: 5000,'], ['  timeout: 20000,'])
+    const diff = diffFor(
+      'apps/host/x.harness.ts',
+      ['  timeout: 5000,'],
+      [ms('  timeout: ', 20000) + ','],
+    )
     const findings = checkRaisedTimeouts(parseUnifiedDiff(diff))
     expect(findings).toHaveLength(1)
     expect(findings[0]?.line).toBe(10)
@@ -119,8 +136,8 @@ describe('timeouts', () => {
   test('flags a raised --test-timeout in package.json', () => {
     const diff = diffFor(
       'package.json',
-      ['"t": "nitro-ui test --test-timeout 30000"'],
-      ['"t": "nitro-ui test --test-timeout 60000"'],
+      ['"t": "nitro-ui test --test-timeout 3' + '0000"'],
+      [ms('"t": "nitro-ui test --test-timeout ', 60000) + '"'],
     )
     expect(checkRaisedTimeouts(parseUnifiedDiff(diff))).toHaveLength(1)
   })
@@ -128,12 +145,12 @@ describe('timeouts', () => {
   test('allows lowered or unchanged timeouts and unrelated keys', () => {
     expect(
       checkRaisedTimeouts(
-        parseUnifiedDiff(diffFor('a.test.ts', ['timeout: 9000'], ['timeout: 3000'])),
+        parseUnifiedDiff(diffFor('a.test.ts', [ms('timeout: ', 9000)], ['timeout: 3000'])),
       ),
     ).toEqual([])
     expect(
       checkRaisedTimeouts(
-        parseUnifiedDiff(diffFor('a.test.ts', ['timeout: 9000'], ['timeout: 9000'])),
+        parseUnifiedDiff(diffFor('a.test.ts', [ms('timeout: ', 9000)], [ms('timeout: ', 9000)])),
       ),
     ).toEqual([])
     expect(
@@ -144,8 +161,116 @@ describe('timeouts', () => {
   })
 
   test('ignores files that are not tests or test config', () => {
-    const diff = diffFor('src/util.ts', ['timeout: 1'], ['timeout: 99'])
+    const diff = diffFor('src/util.ts', ['timeout: 1'], [ms('timeout: ', 99999)])
     expect(checkRaisedTimeouts(parseUnifiedDiff(diff))).toEqual([])
+  })
+})
+
+describe('conditional skips', () => {
+  test.each([
+    `test${SKIP_IF}isCI)('a', fn)`,
+    `describe${SKIP_IF}process.platform === 'linux')('a', fn)`,
+    `it${ONLY_IF}flag)('a', fn)`,
+    `test${TODO_IF}flag)('a')`,
+    `describe${IF}flag)('a', fn)`,
+    `test${IF}flag)('a', fn)`,
+    `it${IF}flag)('a', fn)`,
+  ])('flags %s', (line) => {
+    expect(checkSkippedTests(parseUnifiedDiff(diffFor('a.test.ts', [], [line])))).toHaveLength(1)
+  })
+
+  test('counts conditional markers and still counts the cases', () => {
+    expect(countSkipMarkers(`test${SKIP_IF}x)('a', f)\nit${IF}y)('b', f)`)).toBe(2)
+    expect(countTestCases(`test${SKIP_IF}isCI())('a', f)\nit${IF}y)('b', f)\nit('c', f)`)).toBe(3)
+  })
+})
+
+describe('test case counts', () => {
+  const files: Record<string, string> = {}
+  const read = (revision: 'base' | 'head') => (path: string) => files[`${revision}:${path}`] ?? null
+  const reader = { base: read('base'), head: read('head') }
+  const entries = (text: string) => parseNameStatus(text)
+
+  test('flags a modified test file that lost a case', () => {
+    files['base:a.test.ts'] = "it('a', f)\nit('b', f)\n"
+    files['head:a.test.ts'] = "it('a', f)\n"
+    const findings = checkTestCaseCounts(entries('M\ta.test.ts\n'), reader)
+    expect(findings.map((f) => f.rule)).toEqual(['test-integrity/removed-test-cases'])
+    expect(findings[0]?.message).toContain('2 test case(s)')
+  })
+
+  test('flags an emptied test file', () => {
+    files['base:b.test.ts'] = "test('a', f)\n"
+    files['head:b.test.ts'] = ''
+    expect(checkTestCaseCounts(entries('M\tb.test.ts\n'), reader)).toHaveLength(1)
+  })
+
+  test('flags a rename that drops cases and follows the old path', () => {
+    files['base:old.test.ts'] = "it('a', f)\nit('b', f)"
+    files['head:new.test.ts'] = "it('a', f)"
+    expect(checkTestCaseCounts(entries('R090\told.test.ts\tnew.test.ts\n'), reader)).toHaveLength(1)
+  })
+
+  test('allows growth, equal counts, new files and non-test files', () => {
+    files['base:c.test.ts'] = "it('a', f)"
+    files['head:c.test.ts'] = "it('a', f)\nit('b', f)"
+    files['base:d.test.ts'] = "it('a', f)"
+    files['head:d.test.ts'] = "it('renamed', f)"
+    files['base:src.ts'] = "it('a', f)"
+    files['head:src.ts'] = ''
+    const text = 'M\tc.test.ts\nM\td.test.ts\nM\tsrc.ts\nA\te.test.ts\n'
+    expect(checkTestCaseCounts(entries(text), reader)).toEqual([])
+  })
+
+  test('analyze applies the rule only when a reader is given', () => {
+    files['base:f.test.ts'] = "it('a', f)\nit('b', f)"
+    files['head:f.test.ts'] = "it('a', f)"
+    const nameStatus = 'M\tf.test.ts\n'
+    expect(analyze({ nameStatus, diff: '', labels: [] })).toEqual([])
+    expect(analyze({ nameStatus, diff: '', labels: [], read: reader })).toHaveLength(1)
+  })
+})
+
+describe('new long timeouts', () => {
+  const flagged = (path: string, added: string, removed: string[] = []) =>
+    checkRaisedTimeouts(parseUnifiedDiff(diffFor(path, removed, [added])))
+
+  test('flags a new positional timeout above the default', () => {
+    expect(flagged('a.test.ts', ms("test('a', fn, ", 600000) + ')')).toHaveLength(1)
+    expect(flagged('a.test.ts', ms('  }, ', 600000) + ')')).toHaveLength(1)
+  })
+
+  test('flags a new bunfig or config timeout above the default', () => {
+    expect(flagged('bunfig.toml', ms('timeout = ', 600000))).toHaveLength(1)
+    expect(flagged('vitest.config.ts', ms('  testTimeout: ', 60000) + ',')).toHaveLength(1)
+  })
+
+  test('allows new timeouts at or below the default and unchanged moved lines', () => {
+    expect(flagged('a.test.ts', "test('a', fn, 5000)")).toEqual([])
+    expect(flagged('bunfig.toml', 'timeout = 1000')).toEqual([])
+    expect(flagged('bunfig.toml', ms('timeout = ', 60000), [ms('timeout = ', 60000)])).toEqual([])
+  })
+
+  test('flags a raised positional timeout', () => {
+    expect(flagged('a.test.ts', ms('  }, ', 20000) + ')', ['  }, 10000)'])).toHaveLength(1)
+  })
+})
+
+describe('protected guard wiring', () => {
+  test.each([
+    '.github/workflows/guards.yml',
+    '.github/actions/setup-bun/action.yml',
+    '.github/CODEOWNERS',
+    '.claude/settings.json',
+    '.claude/hooks/guard-tests.ts',
+    'tools/guards/src/test-patterns.ts',
+    'quarantine.json',
+  ])('%s is protected', (path) => {
+    expect(PROTECTED_PATTERNS.some((p) => p.test(path))).toBe(true)
+  })
+
+  test('ordinary workflows are not protected', () => {
+    expect(PROTECTED_PATTERNS.some((p) => p.test('.github/workflows/ci.yml'))).toBe(false)
   })
 })
 

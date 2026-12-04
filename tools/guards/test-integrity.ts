@@ -4,7 +4,8 @@
  *
  *   bun tools/guards/test-integrity.ts --base <sha> --head <sha>
  *
- * Checks: deleted / renamed-away test files, added skip/only markers, raised timeouts, and
+ * Checks: deleted / renamed-away test files, fewer test cases per modified test file, added
+ * skip/only/skipIf markers, raised or newly added long timeouts, and
  * changes to quarantine.json or tools/guards/** (those need the `test-integrity:approved` PR
  * label, which only a CODEOWNER (@V3RON) should apply). The label is read from the pull_request
  * event payload at $GITHUB_EVENT_PATH; on push events the protected-file rule is skipped because
@@ -68,7 +69,12 @@ if (!nameStatus.ok || !diff.ok) {
 
 // Outside GitHub Actions (local runs) there is no label context: treat as a pull request without labels.
 const labels = process.env.GITHUB_EVENT_PATH ? readLabels() : []
-const findings = analyze({ nameStatus: nameStatus.out, diff: diff.out, labels })
+const show = (revision: string) => (path: string) => {
+  const result = git('show', `${revision}:${path}`)
+  return result.ok ? result.out : null
+}
+const read = { base: show(base), head: show(head) }
+const findings = analyze({ nameStatus: nameStatus.out, diff: diff.out, labels, read })
 
 for (const finding of findings) console.log(formatAnnotation(finding))
 if (findings.length > 0) {

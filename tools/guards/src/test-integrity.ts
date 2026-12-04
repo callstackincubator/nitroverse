@@ -1,20 +1,26 @@
 import type { Finding } from './annotate.ts'
+import { countTestCases, hasSkipMarker, isTestFile as isCodeTestFile } from './test-patterns.ts'
 
 /** Label a CODEOWNER (@V3RON) applies to approve edits to protected guard files. */
 export const APPROVAL_LABEL = 'test-integrity:approved'
 
 /** Files whose modification needs the approval label. */
-export const PROTECTED_PATTERNS: RegExp[] = [/^quarantine\.json$/, /^tools\/guards\//]
-
-const TEST_FILE_PATTERNS: RegExp[] = [
-  /\.(test|spec|harness)\.tsx?$/,
-  /(^|\/)__tests__\//,
-  // agent-device flows
-  /\.ad$/,
+export const PROTECTED_PATTERNS: RegExp[] = [
+  /^quarantine\.json$/,
+  /^tools\/guards\//,
+  // The guard's own wiring and the agent-side guard configuration.
+  /^\.github\/workflows\/guards\.yml$/,
+  /^\.github\/actions\//,
+  /^\.github\/CODEOWNERS$/,
+  /^\.claude\//,
 ]
 
+/** agent-device flows are test files but not JS: skip markers and case counts do not apply. */
+const FLOW_FILE = /\.ad$/
+
+/** Test files in the broad sense: JS/TS tests plus agent-device flows. */
 export function isTestFile(path: string): boolean {
-  return TEST_FILE_PATTERNS.some((pattern) => pattern.test(path))
+  return isCodeTestFile(path) || FLOW_FILE.test(path)
 }
 
 /** Test runner / harness configuration, where timeouts live. */
@@ -68,6 +74,37 @@ export function checkRemovedTests(entries: NameStatusEntry[]): Finding[] {
           message: `Test file ${entry.oldPath} was renamed to ${entry.path}, which is no longer recognised as a test file.`,
         })
       }
+    }
+  }
+  return findings
+}
+
+/** Reads a file's contents at the base and head revisions; `null` when it does not exist there. */
+export type RevisionReader = {
+  base: (path: string) => string | null
+  head: (path: string) => string | null
+}
+
+/**
+ * Per-file test-case count comparison: a modified (or renamed) test file must not end up with
+ * fewer test cases than it had at the base, which catches deleted cases and emptied files.
+ */
+export function checkTestCaseCounts(entries: NameStatusEntry[], read: RevisionReader): Finding[] {
+  const findings: Finding[] = []
+  for (const entry of entries) {
+    if (entry.status === 'D' || entry.status === 'A') continue
+    if (!isCodeTestFile(entry.path)) continue
+    const before = read.base(entry.oldPath ?? entry.path)
+    const after = read.head(entry.path)
+    if (before === null || after === null) continue
+    const was = countTestCases(before)
+    const now = countTestCases(after)
+    if (now < was) {
+      findings.push({
+        rule: 'test-integrity/removed-test-cases',
+        file: entry.path,
+        message: `${entry.path} had ${was} test case(s) at the base and has ${now} now. Removing tests is not allowed; fix or quarantine instead.`,
+      })
     }
   }
   return findings
@@ -149,15 +186,6 @@ export function parseUnifiedDiff(text: string): FileDiff[] {
 // ---------------------------------------------------------------------------
 // skipped / focused tests
 
-const SKIP_PATTERNS: { pattern: RegExp; label: string }[] = [
-  { pattern: /\.(skip|only)\s*\(/, label: '.skip(/.only(' },
-  {
-    pattern: /\b(describe|it|test)\.(skip|only|todo)\b/,
-    label: 'describe/it/test .skip/.only/.todo',
-  },
-  { pattern: /\b(xit|xdescribe|fit|fdescribe)\s*\(/, label: 'xit/xdescribe/fit/fdescribe' },
-]
-
 export function checkSkippedTests(diffs: FileDiff[]): Finding[] {
   const findings: Finding[] = []
   for (const diff of diffs) {
@@ -165,13 +193,12 @@ export function checkSkippedTests(diffs: FileDiff[]): Finding[] {
     if (!isTestFile(diff.path) || diff.path.endsWith('.ad')) continue
     for (const hunk of diff.hunks) {
       for (const added of hunk.added) {
-        const hit = SKIP_PATTERNS.find(({ pattern }) => pattern.test(added.text))
-        if (hit) {
+        if (hasSkipMarker(added.text)) {
           findings.push({
             rule: 'test-integrity/skipped-test',
             file: diff.path,
             line: added.line,
-            message: `Added line disables or focuses tests (${hit.label}): ${added.text.trim()}`,
+            message: `Added line disables, focuses or conditionally runs tests: ${added.text.trim()}`,
           })
         }
       }
@@ -182,6 +209,9 @@ export function checkSkippedTests(diffs: FileDiff[]): Finding[] {
 
 // ---------------------------------------------------------------------------
 // raised timeouts
+
+/** Timeout applied by the test runners when none is configured. */
+export const DEFAULT_TIMEOUT_MS = 5000
 
 const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }
 
@@ -199,6 +229,15 @@ export function extractTimeouts(line: string): TimeoutValue[] {
     if (Number.isNaN(value)) continue
     results.push({ key, ms: value * (UNIT_MS[(match[3] ?? 'ms').toLowerCase()] ?? 1) })
   }
+  // Positional timeout: `test('a', fn, 60000)` or the closing `}, 60000)` of a multi-line case.
+  const positional =
+    /^\s*[})\]]\s*,\s*(\d[\d_]*)\s*\)\s*;?\s*$/.exec(line) ??
+    /\b(?:it|test|describe|before(?:All|Each)|after(?:All|Each))(?:\.\w+(?:\([^)]*\))?)*\s*\(.*,\s*(\d[\d_]*)\s*\)\s*;?\s*$/.exec(
+      line,
+    )
+  if (positional) {
+    results.push({ key: 'timeout-arg', ms: Number((positional[1] ?? '').replace(/_/g, '')) })
+  }
   return results
 }
 
@@ -206,6 +245,12 @@ export function checkRaisedTimeouts(diffs: FileDiff[]): Finding[] {
   const findings: Finding[] = []
   for (const diff of diffs) {
     if (!isTestFile(diff.path) && !isTestConfigFile(diff.path)) continue
+    // Keys that had a value anywhere in this file at the base: moving a line is not a new timeout.
+    const knownKeys = new Set<string>()
+    for (const hunk of diff.hunks) {
+      for (const line of hunk.removed)
+        for (const { key } of extractTimeouts(line)) knownKeys.add(key)
+    }
     for (const hunk of diff.hunks) {
       const removedByKey = new Map<string, number[]>()
       for (const line of hunk.removed) {
@@ -226,6 +271,13 @@ export function checkRaisedTimeouts(diffs: FileDiff[]): Finding[] {
               line: added.line,
               message: `Timeout "${key}" raised from ${previous}ms to ${ms}ms. Fix the slow test instead of raising its timeout.`,
             })
+          } else if (previous === undefined && !knownKeys.has(key) && ms > DEFAULT_TIMEOUT_MS) {
+            findings.push({
+              rule: 'test-integrity/raised-timeout',
+              file: diff.path,
+              line: added.line,
+              message: `Timeout "${key}" set to ${ms}ms, above the ${DEFAULT_TIMEOUT_MS}ms default. Fix the slow test instead of raising its timeout.`,
+            })
           }
         }
       }
@@ -241,13 +293,16 @@ export type AnalyzeInput = {
   diff: string
   /** Labels on the pull request; `null` when not a pull request (protected-file rule is skipped). */
   labels: string[] | null
+  /** File contents at both revisions; enables the per-file test-case count rule. */
+  read?: RevisionReader
 }
 
-export function analyze({ nameStatus, diff, labels }: AnalyzeInput): Finding[] {
+export function analyze({ nameStatus, diff, labels, read }: AnalyzeInput): Finding[] {
   const entries = parseNameStatus(nameStatus)
   const diffs = parseUnifiedDiff(diff)
   return [
     ...checkRemovedTests(entries),
+    ...(read ? checkTestCaseCounts(entries, read) : []),
     ...checkSkippedTests(diffs),
     ...checkRaisedTimeouts(diffs),
     ...(labels === null ? [] : checkProtectedFiles(entries, labels)),
