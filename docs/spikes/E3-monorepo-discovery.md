@@ -68,13 +68,13 @@ $ nitro-ui prepare --clean   (cwd apps/host)
 Prepared host: resolved framework sources and 2 app modules.
 $ ls packages/trivial/nitrogen/generated  ->  android apple hybrid-classes.json shared
 $ ls -la apps/host/.nitro/native/app-spiketrivial
-  android -> /Users/szymon.chmal/.cache/nitroverse-spikes/e3/repo/packages/trivial/android
+  android -> ~/.cache/nitroverse-spikes/e3/repo/packages/trivial/android
   harness -> .../packages/trivial/harness
   ios -> .../packages/trivial/ios   nitrogen -> ...   src -> ...   Package.swift (copy)
 ```
 (`2 app modules` = SpikeTrivial + the starter's nitro-ui-glass. Note `prepare` symlinks every top-level dir of the module, including `harness/`, into `.nitro/native/...`.) `packages/trivial/node_modules/nitro-core` was a symlink into the root store at the same alpha.137 version (peer dep satisfied once, no duplicate). No `nitroverse-spike-trivial` entry exists in the root `node_modules` or `apps/host/node_modules` in this setup.
 
-`nitro-ui test --platform ios --device <udid>`: xcodebuild `** BUILD SUCCEEDED **` (this step including build and the failure below: 417 s under load avg ~300-700; the module's Swift was therefore built into the app via the glob), then:
+`nitro-ui test --platform ios --device <udid>`: xcodebuild `** BUILD SUCCEEDED **` (this step including build and the failure below: 417 s; load not logged, and the E4 spike ran concurrently with this build (E3 build started 12:33:03, next logged command 12:40:17; E4 log starts 12:32:18), see Machine-load caveat; the module's Swift was therefore built into the app via the glob), then:
 ```
 Bundling 1 test file for ios…
 Build failed with 1 error:
@@ -160,7 +160,7 @@ Confirms: symlinked files and symlinked directories are not followed (consistent
 
 Root package.json = workspace root + app (deps/scripts of the generated app, `workspaces: ["packages/*"]`), `app.json` `modules: ["packages/*"]`, `src/ ios/ android/ x.harness.ts` at the root.
 - `bun install` -> postinstall `nitro-ui prepare` OK: `Prepared nitroverse: resolved framework sources and 2 app modules.`
-- `nitro-ui test --platform ios --device <udid>`: BUILD SUCCEEDED (182 s, build products cached by the earlier build via Xcode, so not a clean-build time), then the same unresolved-import failure for `x.harness.ts` as S1 (root had no dependency on the module).
+- `nitro-ui test --platform ios --device <udid>`: BUILD SUCCEEDED (182 s). The earlier "build cached by the earlier build" explanation is NOT supported: the log shows `No build at .../e3/s3/.nitro/build/...` in this tree and DerivedData is per app root, so this looks like a cold build of s3; 182 s is unexplained against E2 cold iOS 370-484 s (contention differed, unmeasured), flagged for re-measure, then the same unresolved-import failure for `x.harness.ts` as S1 (root had no dependency on the module).
 - Added `"nitroverse-spike-trivial": "workspace:*"` to the root package.json, `bun install`, `nitro-ui test ... --skip-build`:
 ```
 Bundling 2 test files for ios…
@@ -170,7 +170,7 @@ Bundling 2 test files for ios…
   ✓ SpikeTrivial (app-root test) › adds in native code (0 ms)
 Test Files 2 passed (2)   Tests 2 passed (2)
 ```
-So it does work, and plain `nitro-ui test` then discovers `packages/*/harness/*.harness.ts` because they are under the app root (a symlink-free walk). The costs I observed: the repo root becomes the NitroUI app (`ios/`, `android/`, `src/`, `.nitro/` at the root; the app's `package.json` is also the workspace root, so its `postinstall: nitro-ui prepare` runs on every install); the walk also covers everything else under the root (no pattern for `apps/` etc. was needed here because there was none). Not tested: Android, `apps/*` coexisting with a root app, a clean build from this layout.
+The `bun install` after adding `workspace:*` printed `(no changes)` (e3/LOG.md ~594-600), so the log does not prove the new workspace dependency is what fixed the import: likely, but not isolated from other state in s3. So it does work, and plain `nitro-ui test` then discovers `packages/*/harness/*.harness.ts` because they are under the app root (a symlink-free walk). The costs I observed: the repo root becomes the NitroUI app (`ios/`, `android/`, `src/`, `.nitro/` at the root; the app's `package.json` is also the workspace root, so its `postinstall: nitro-ui prepare` runs on every install); the walk also covers everything else under the root (no pattern for `apps/` etc. was needed here because there was none). Not tested: Android, `apps/*` coexisting with a root app, a clean build from this layout.
 
 ## Version drift (0.3.0 vs HEAD `d1e2b86b`)
 
@@ -194,11 +194,11 @@ The `apps/host` + `"modules": ["../../packages/*"]` layout discovers, nitrogens 
 - Android for any scenario (and the Android launch path in a custom runner).
 - Whether a Swift/Kotlin change in `packages/<mod>` triggers a rebuild of the host app (E2 covered node_modules case, not this layout).
 - Hoisted linker beyond the bundle-only check (no device run, no full `prepare`+build on that tree); other Bun versions (only 1.4.4 used).
-- A clean (non-cached) build from the S3 layout; coexistence of a root app with `apps/*`.
+- An isolated clean-build timing from the S3 layout (the 182 s above looks cold but is unexplained); coexistence of a root app with `apps/*`.
 - Modules with several `packages/*` that depend on each other; transitive module dependencies; modules published via registry from this monorepo.
 - Whether self-reference of the package name inside `packages/trivial/harness` or another resolution path made `nitroverse-spike-trivial` resolve in S4 (the first S4 attempt failed on `nitro-ui-harness`, so which of the two got the module was not isolated).
 - The `-NitroUITestRun`/`-NitroUIDevServerURL` launch arguments are copied from `test.ts`; I only observed them working on iOS here.
-- Timings are noisy (heavy contention from another agent; no load figures were logged in E3).
+- Timings are noisy (heavy contention from another agent; no load figures were logged in E3). Contention also came from our own spikes: the E3 iOS build (12:33:03-12:40:17) overlapped the E4 spike (E4 log starts 12:32:18).
 
 ## Housekeeping
 

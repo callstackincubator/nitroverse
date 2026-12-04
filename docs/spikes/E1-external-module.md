@@ -20,7 +20,7 @@ Can a Nitro v1 module that lives outside a NitroUI app (packed as a tarball, dep
 | nitro-core / nitrogen | `1.0.0-alpha.nightly.137.gd4793c40b8b8`, exact-pinned by `nitro-ui-cli`, `nitro-ui-core`, `nitro-ui-glass`, etc. The app's own `package.json` has no `nitro-core` entry (checked post-hoc); the single copy comes in through `nitro-ui-cli`'s `dependencies`. npm dist-tags (not logged at the time; verified post-hoc on 2026-12-04 with `npm view nitro-core dist-tags --json`): `latest` = `0.37.2`, `alpha-nightly` = `1.0.0-alpha.nightly.138.g43e09c161101`, `nightly` = `0.37.3-nightly.133.g215c15303ead` |
 | Devices | iOS: simulator `nitroverse-spike-ios` (iPhone 17, iOS 27.2) created by me; Android: AVD `nitroverse-spike-android` (pixel_8, android-35 default arm64-v8a image), headless. Both deleted at the end. |
 
-Machine load was very high and variable during this work (another agent was building); the logged 1-min load averages at command starts range from 4.3 to 231 (E1/E2 logs); see the E2 note.
+Machine load was very high and variable during this work (another agent was building, and later our own spikes overlapped: E3 build 12:33:03-12:40:17 vs E4); the logged 1-min load averages at command starts range from 4.3 to 231 (E1/E2 logs); see the E2 note.
 
 ## Commands run (in order, abridged to the ones that matter)
 
@@ -67,7 +67,7 @@ Bun nested a second copy at `node_modules/nitroverse-spike-mismatch/node_modules
 | --- | --- |
 | `nitro-ui ios --build-only` (first, pristine app) | BUILD SUCCEEDED, 484 s (load avg rose from 4.5 to 155 during it) |
 | `nitro-ui android --build-only --abi arm64-v8a` (first) | BUILD SUCCESSFUL in 5m 37s, 341 s wall, 69 tasks executed; `Built com.example.app: .../android/app/build/outputs/apk/debug/app-debug.apk` |
-| `nitro-ui test --platform ios --device <udid>` | PASS (257 s wall). The logged command also ran `xcrun simctl boot` + `bootstatus -b` first, so the 257 s includes simulator boot, a rebuild and the test, under 1-min load ~240. `--build-only` builds `generic/platform=iOS Simulator`, which compiles both slices (`grep -c 'normal x86_64' e1/LOG.md` = 1392 and `grep -c 'normal arm64'` = 1445, re-counted post-hoc); `test` builds for `platform=iOS Simulator,id=<udid>` (`buildIOS.ts:68`, HEAD and 0.3.0 identical). Inferred, not measured: a device-destination build with `ONLY_ACTIVE_ARCH=YES` compiles one slice, a different configuration from the generic build, which likely explains why it rebuilt instead of reusing the generic build's products. |
+| `nitro-ui test --platform ios --device <udid>` | PASS (257 s wall). The logged command also ran `xcrun simctl boot` + `bootstatus -b` first, so the 257 s includes simulator boot, a rebuild and the test, with 1-min load 153.53 at its start (e1/LOG.md ~34249; the next logged command started at 231.45, line ~34297). `--build-only` builds `generic/platform=iOS Simulator`, which compiles both slices (`grep -c 'normal x86_64' e1/LOG.md` = 1392 and `grep -c 'normal arm64'` = 1445, re-counted post-hoc); `test` builds for `platform=iOS Simulator,id=<udid>` (`buildIOS.ts:68`, HEAD and 0.3.0 identical). Inferred, not measured: a device-destination build with `ONLY_ACTIVE_ARCH=YES` compiles one slice, a different configuration from the generic build, which likely explains why it rebuilt instead of reusing the generic build's products. |
 | `nitro-ui test --platform android --device emulator-5554` | PASS (9 s wall) |
 
 ```
@@ -84,7 +84,7 @@ No code in the module needed an `android/build.gradle` or any Gradle wiring; the
 ### Simlock failure (verbatim) and fallback
 
 ```
-{"error":{"code":"DAEMON_STARTUP_FAILED","message":"The daemon could not start: Found /Users/szymon.chmal/.simlock/state.json, which this Simlock no longer reads. To upgrade: with the older Simlock, release every lease and run `simlock nuke --delete-devices`; then remove /Users/szymon.chmal/.simlock/state.json and start again. See https://incubator.callstack.com/simlock/docs/worker/daemon#from-a-version-that-used-statejson."}}
+{"error":{"code":"DAEMON_STARTUP_FAILED","message":"The daemon could not start: Found ~/.simlock/state.json, which this Simlock no longer reads. To upgrade: with the older Simlock, release every lease and run `simlock nuke --delete-devices`; then remove ~/.simlock/state.json and start again. See https://incubator.callstack.com/simlock/docs/worker/daemon#from-a-version-that-used-statejson."}}
 ```
 
 I did not follow the suggested remediation (it would nuke the shared `~/.simlock` state of the other agent). I did not try a separate `SIMLOCK_HOME`: simlock-owned devices live in a private CoreSimulator device set, which `nitro-ui test` (it lists `xcrun simctl list devices` in the default set) would not see. Android via simlock was not attempted for the same daemon reason. No simlock lease was ever created, so there was nothing to release.
